@@ -14,7 +14,7 @@ from dataclasses import dataclass
 from collections import defaultdict
 from sentence_transformers import SparseEncoder
 
-from lm_toolkit.tasks.registry import (
+from lm_toolkit.tasks.retrieval.registry import (
     ALL_TASK_NAMES,
     load_retrieval_dataset,
     resolve_hf_subset,

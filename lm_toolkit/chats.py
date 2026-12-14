@@ -37,6 +37,8 @@ def stream_chat_completion(
         except (APIConnectionError, APITimeoutError) as error:
             if attempt == max_retries:
                 raise
-            print(f"[stream_chat_completion] {error!r} (attempt {attempt}/{max_retries}), "
-                  f"retrying in {retry_delay_seconds:.0f}s")
+            print(
+                f"[stream_chat_completion] {error!r} (attempt {attempt}/{max_retries}), "
+                f"retrying in {retry_delay_seconds:.0f}s"
+            )
             time.sleep(retry_delay_seconds)

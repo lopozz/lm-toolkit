@@ -1,14 +1,27 @@
 r"""
 Evaluate dense, BM25 and sparse (SPLADE-style) retrieval models with native MTEB.
 
-Model loading:
-    - `--inference-free` builds a custom `SparseEncoder` (static query route)
-      and wraps it in MTEB's `SparseEncoderWrapper`;
+Model loading (first match wins):
+    - `--model A+B[+C...]` fuses the saved predictions of previously evaluated
+      models A, B, ... with reciprocal rank fusion (`RRFSearch`, `--rrf-k`,
+      default 60). Nothing is loaded or encoded;
+    - `--llama-server-url` encodes with a dense model served by `llama-server`
+      (e.g. a GGUF) through `LlamaServerEncoder`; `--model` is then only the name
+      the results are stored under;
+    - `--inference-free` (or a local checkpoint directory) builds a custom
+      `SparseEncoder` (static query route) and wraps it in MTEB's
+      `SparseEncoderWrapper`;
     - everything else uses `mteb.get_model(model_name)`, which auto-detects
       dense, BM25 and sparse models.
 
 `--max-active-dims` is forwarded to `SparseEncoder.encode` through MTEB's
 `encode_kwargs`, so it prunes both queries and documents.
+
+Results are cached under `--results-dir/<model>/<revision>`, and each run's
+rankings are saved in `--results-dir/<model>/prediction_folder`, which is what
+RRF reads. A fused run is stored as `<A>+<B>` with revision `<revA>+<revB>`, so
+`--rrf-k` is not part of the cache key (use `--overwrite-strategy always` to
+recompute with another k).
 
 Examples
 --------
@@ -28,16 +41,43 @@ SPLADE model, inference-free queries and top-64 pruning:
 Dense model:
     uv run python scripts/splade/evaluate_mteb.py \
         --model google/embeddinggemma-300m --batch-size 32
+
+GGUF dense model served by llama-server. Start the server first, e.g. with
+Docker (--host 0.0.0.0 is needed to reach it from outside the container;
+-c / -np = 8192 / 4 gives 2048 tokens per request):
+    docker run --rm --gpus all -p 8080:8080 \
+        -v ~/.cache/llama.cpp:/root/.cache/llama.cpp \
+        ghcr.io/ggml-org/llama.cpp:server-cuda \
+        -hf ggml-org/embeddinggemma-300M-GGUF --embedding --pooling mean \
+        -np 8 -c 16384 -b 2048 -ub 2048 -ngl 99 --host 0.0.0.0 --port 8080
+Then run (use a distinct --model name, it is only the results label):
+    uv run python scripts/splade/evaluate_mteb.py \
+        --model google/embeddinggemma-300m-Q8_0 \
+        --llama-server-url http://localhost:8080
+
+Reciprocal rank fusion of previous runs, joined with '+' (each run must have
+been evaluated before, so its prediction_folder exists under --results-dir):
+    uv run python scripts/splade/evaluate_mteb.py \
+        --model mteb/baseline-bm25s+google/embeddinggemma-300m --rrf-k 60
 """
 
-import argparse
-from pathlib import Path
-
+import json
+import yaml
 import mteb
 import torch
-import yaml
+import requests
+import argparse
+
+import numpy as np
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from mteb.models import ModelMeta
+from mteb.models.model_meta import ScoringFunction
+from collections import defaultdict
 from huggingface_hub import file_exists
+from mteb.models.abs_encoder import AbsEncoder
 from mteb.models.sentence_transformer_wrapper import SparseEncoderWrapper
+from mteb.types import PromptType
 from sentence_transformers import SparseEncoder
 from sentence_transformers.sentence_transformer.modules import Router, Transformer
 from sentence_transformers.sparse_encoder.modules import (
@@ -46,6 +86,185 @@ from sentence_transformers.sparse_encoder.modules import (
 )
 
 from lm_toolkit.tasks.retrieval import CUSTOM_TASKS
+
+
+class LlamaServerEncoder(AbsEncoder):
+    """MTEB dense encoder backed by a running `llama-server` (e.g. a GGUF model).
+
+    The server must run with `--embedding --pooling mean` (see the module
+    docstring for a Docker command). Its per-request context is `-c / -np`, e.g.
+    8192 / 4 = 2048 tokens, matching `max_tokens`. Texts are sent
+    to `<url>/v1/embeddings` with EmbeddingGemma's retrieval prompts, then
+    L2-normalised. A text that exceeds the server's limit is truncated to
+    `max_tokens` with the server's own tokenizer and retried.
+    """
+
+    QUERY_PREFIX = "task: search result | query: "
+    DOCUMENT_PREFIX = "title: none | text: "
+
+    def __init__(
+        self,
+        name: str,
+        base_url: str,
+        max_tokens: int = 2048,
+        timeout: float = 600.0,
+        concurrency: int = 8,
+    ):
+        self.base_url = base_url.rstrip("/")
+        self.max_tokens = max_tokens
+        self.timeout = timeout
+        self.concurrency = max(1, concurrency)
+        # One pooled session shared by all worker threads (the default pool of 10
+        # connections would otherwise cap the concurrency).
+        self.session = requests.Session()
+        adapter = requests.adapters.HTTPAdapter(
+            pool_connections=self.concurrency, pool_maxsize=self.concurrency
+        )
+        self.session.mount("http://", adapter)
+        self.session.mount("https://", adapter)
+        self.mteb_model_meta = ModelMeta.create_empty(
+            {
+                "name": name,
+                "revision": self._server_model_id(),
+                "similarity_fn_name": ScoringFunction.COSINE,
+            }
+        )
+
+    def _server_model_id(self) -> str:
+        """Identifier of the model the server loaded (its GGUF file), as revision."""
+        try:
+            r = self.session.get(f"{self.base_url}/v1/models", timeout=30)
+            r.raise_for_status()
+            return Path(str(r.json()["data"][0]["id"])).name
+        except Exception as e:
+            raise ConnectionError(
+                f"Cannot reach llama-server at {self.base_url} ({e}). Is it running "
+                "with --embedding?"
+            ) from e
+
+    def _post(self, route: str, payload: dict) -> dict:
+        r = self.session.post(
+            f"{self.base_url}{route}", json=payload, timeout=self.timeout
+        )
+        r.raise_for_status()
+        return r.json()
+
+    def _embed(self, texts: list[str]) -> np.ndarray:
+        data = self._post("/v1/embeddings", {"input": texts})["data"]
+        data = sorted(data, key=lambda d: d["index"])
+        return np.array([d["embedding"] for d in data], dtype=np.float32)
+
+    def _truncate(self, text: str) -> str:
+        # Leave room for the prompt prefix and special tokens.
+        budget = self.max_tokens - 32
+        tokens = self._post("/tokenize", {"content": text, "add_special": False})[
+            "tokens"
+        ]
+        if len(tokens) <= budget:
+            return text
+        return self._post("/detokenize", {"tokens": tokens[:budget]})["content"]
+
+    def _embed_with_fallback(self, texts: list[str]) -> np.ndarray:
+        try:
+            return self._embed(texts)
+        except requests.HTTPError:
+            # Usually "input is too large": retry one by one, truncating if needed.
+            rows = []
+            for text in texts:
+                try:
+                    rows.append(self._embed([text])[0])
+                except requests.HTTPError:
+                    rows.append(self._embed([self._truncate(text)])[0])
+            return np.stack(rows)
+
+    def encode(
+        self,
+        inputs,
+        *,
+        task_metadata,
+        hf_split,
+        hf_subset,
+        prompt_type: PromptType | None = None,
+        **kwargs,
+    ) -> np.ndarray:
+        prefix = (
+            self.QUERY_PREFIX
+            if prompt_type == PromptType.query
+            else self.DOCUMENT_PREFIX
+        )
+        texts = [prefix + (t or "") for batch in inputs for t in batch["text"]]
+        batch_size = kwargs.get("batch_size", 16)
+        batches = [texts[i : i + batch_size] for i in range(0, len(texts), batch_size)]
+        # `map` yields results in submission order, so row order is preserved.
+        with ThreadPoolExecutor(max_workers=self.concurrency) as pool:
+            chunks = list(pool.map(self._embed_with_fallback, batches))
+        emb = np.concatenate(chunks) if chunks else np.zeros((0, 0), np.float32)
+        norms = np.linalg.norm(emb, axis=1, keepdims=True)
+        return emb / np.clip(norms, 1e-12, None)
+
+
+class RRFSearch:
+    """MTEB `SearchProtocol` model fusing saved predictions with reciprocal rank fusion.
+
+    score(d) = sum_over_runs 1 / (k + rank_run(d)), with 1-based ranks. Documents
+    missing from a run's top-k list contribute nothing for that run. No corpus
+    encoding happens: it only reads `<task>_predictions.json` from each run's
+    prediction folder.
+    """
+
+    def __init__(self, run_names: list[str], results_dir: Path, k: int = 60):
+        self.run_names = run_names
+        self.results_dir = results_dir
+        self.k = k
+        name = "+".join(r.replace("/", "__") for r in run_names)
+        revision = "+".join(str(self._run_revision(r)) for r in run_names)
+        self.mteb_model_meta = ModelMeta.create_empty(
+            {"name": name, "revision": revision}
+        )
+
+    def _run_revision(self, run: str) -> str | None:
+        """Revision the run was evaluated with, from its saved prediction files."""
+        folder = self.results_dir / run.replace("/", "__") / "prediction_folder"
+        for path in sorted(folder.glob("*_predictions.json")):
+            with path.open("r", encoding="utf-8") as f:
+                return json.load(f)["mteb_model_meta"]["revision"]
+        raise FileNotFoundError(
+            f"No prediction files for run '{run}' in {folder}. Evaluate it first."
+        )
+
+    def _load_run(self, run: str, task_name: str) -> dict:
+        path = (
+            self.results_dir
+            / run.replace("/", "__")
+            / "prediction_folder"
+            / f"{task_name}_predictions.json"
+        )
+        if not path.exists():
+            raise FileNotFoundError(
+                f"Missing predictions for run '{run}' on task '{task_name}': {path}. "
+                "Evaluate that model on this task first."
+            )
+        with path.open("r", encoding="utf-8") as f:
+            return json.load(f)
+
+    def index(self, corpus, **kwargs) -> None:
+        pass
+
+    def search(self, queries, *, task_metadata, hf_split, hf_subset, top_k, **kwargs):
+        runs = [
+            self._load_run(r, task_metadata.name)[hf_subset][hf_split]
+            for r in self.run_names
+        ]
+        fused: dict[str, dict[str, float]] = {}
+        for qid in runs[0]:
+            scores: dict[str, float] = defaultdict(float)
+            for run in runs:
+                ranked = sorted(run.get(qid, {}).items(), key=lambda x: -x[1])
+                for rank, (doc_id, _) in enumerate(ranked, start=1):
+                    scores[doc_id] += 1.0 / (self.k + rank)
+            top = sorted(scores.items(), key=lambda x: -x[1])[:top_k]
+            fused[qid] = dict(top)
+        return fused
 
 
 def has_router(model_name: str) -> bool:
@@ -97,12 +316,36 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Evaluate retrieval models with native MTEB (dense, BM25, sparse)."
     )
-    parser.add_argument("--model", required=True, help="Model name or HF repo.")
+    parser.add_argument(
+        "--model",
+        required=True,
+        help="Model name or HF repo. Join two or more previously evaluated models "
+        "with '+' (e.g. mteb/baseline-bm25s+google/embeddinggemma-300m) to fuse "
+        "their saved predictions with reciprocal rank fusion.",
+    )
+    parser.add_argument(
+        "--rrf-k", type=int, default=60, help="RRF constant k (default: 60)."
+    )
     parser.add_argument(
         "--config-path",
         type=Path,
         default=Path("./configs/ds/mteb-retrieval-ita.yml"),
         help="Dataset task configuration YAML.",
+    )
+    parser.add_argument(
+        "--llama-server-url",
+        default=None,
+        help="Base URL of a running llama-server (e.g. http://localhost:8080) "
+        "serving a dense embedding GGUF. --model is then only the name results "
+        "are stored under: use a distinct one (e.g. google/embeddinggemma-300m-Q8_0) "
+        "so it doesn't mix with the original model's results.",
+    )
+    parser.add_argument(
+        "--llama-concurrency",
+        type=int,
+        default=8,
+        help="With --llama-server-url: number of concurrent requests. Match the "
+        "server's -np (parallel slots). --batch-size is then the texts per request.",
     )
     parser.add_argument("--batch-size", type=int, default=16)
     parser.add_argument("--overwrite-strategy", default="only-missing")
@@ -179,16 +422,32 @@ def main():
         raise ValueError("--batch-size must be a positive integer.")
 
     model_name = args.model
+    use_rrf = "+" in model_name
     tasks = build_tasks(args.config_path)
-    
+
     # tasks = [
     #     t
     #     for t in build_tasks(args.config_path)
     #     if t.metadata.name == "MuPLeR-retrieval"
-    # ]
-    # print(tasks)
+    # ][-2:]
+    print(tasks)
 
-    if args.inference_free or Path(model_name).is_dir():
+    if use_rrf:
+        rrf_runs = [r for r in model_name.split("+") if r]
+        if use_rrf and len(rrf_runs) < 2:
+            raise ValueError("RRF needs at least two models joined with '+'.")
+        print(
+            f"RRF enabled: fusing saved predictions of {rrf_runs} "
+            f"(k={args.rrf_k}); no model is loaded or run."
+        )
+        model = RRFSearch(rrf_runs, args.results_dir, args.rrf_k)
+        model_name = model.mteb_model_meta.name
+    elif args.llama_server_url:
+        print(f"Using llama-server at {args.llama_server_url} as dense encoder.")
+        model = LlamaServerEncoder(
+            model_name, args.llama_server_url, concurrency=args.llama_concurrency
+        )
+    elif args.inference_free or Path(model_name).is_dir():
         # MTEB can't resolve these from the Hub: local checkpoints have no Hub
         # metadata (no loader), and the inference-free ablation needs a custom
         # query route. Load the SparseEncoder ourselves and wrap it.

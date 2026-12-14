@@ -13,6 +13,10 @@ excluded_tasks:
   # too many docs
   - MIRACLRetrieval # 10.4M
   - WebFAQRetrieval # ~258k
+  # too long to evaluate
+  - MultiLongDocRetrieval
+  # redundant
+  - MIRACLRetrievalHardNegatives
 
 split_overrides:
   MIRACLRetrievalHardNegatives: [dev]

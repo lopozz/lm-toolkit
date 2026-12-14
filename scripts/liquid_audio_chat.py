@@ -29,7 +29,6 @@ Reference implementation:
 https://github.com/tdakhran/llama.cpp/blob/tarek/feat/os-lfm2.5-audio-1.5b-upstream/tools/liquid-audio/liquid_audio_chat.py
 """
 
-
 import io
 import os
 import time
@@ -86,7 +85,7 @@ class AudioPlayer:
             except Empty:
                 pass
             except Exception:
-                print('[Audio playback thread: queue empty or error]')
+                print("[Audio playback thread: queue empty or error]")
 
     def start(self):
         """Prepare the audio player (stream starts on first samples)."""
@@ -441,7 +440,12 @@ def main():
     while True:
         try:
             # Show prompt with mode indicator
-            mode_indicator = {"asr": "[ASR]", "tts": "[TTS]", "interleaved": "[INT]", "audio-chat": "[AUDIO]"}
+            mode_indicator = {
+                "asr": "[ASR]",
+                "tts": "[TTS]",
+                "interleaved": "[INT]",
+                "audio-chat": "[AUDIO]",
+            }
             audio_indicator = " [audio]" if wav_data else ""
 
             prompt_str = f"{mode_indicator[mode]}{audio_indicator}> "
@@ -608,15 +612,12 @@ If the answer is not available in the provided information, say that you do not 
                         messages.append(
                             {"role": "system", "content": SYSTEM_PROMPTS["interleaved"]}
                         )
-                        messages.append(
-                            {"role": "user", "content": AUDIO_CHAT_CONTEXT}
-                        )
+                        messages.append({"role": "user", "content": AUDIO_CHAT_CONTEXT})
 
                     # Add user audio message
                     # if text_input:
                     #     messages.append(create_text_message(text_input))
 
-                   
                     if wav_data:
                         messages.append(create_audio_message(wav_data))
 
