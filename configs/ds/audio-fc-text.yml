@@ -1,0 +1,16 @@
+# AudioFC (https://huggingface.co/datasets/LiquidAI/audio-fc) evaluated from the
+# text transcripts in `turns`. Datasets are classes in lm_toolkit/tasks/tool_call/.
+tool_call_datasets:
+  - audio-fc-text
+
+# Candidate tools per scenario, for datasets with preset tool sets: 5, 10, 15 or
+# 20 (the leaderboard uses 20). Omit to offer all the tools of a scenario.
+num_tools: 5 #20
+
+# Optional: only run these values of the dataset's `task` (default: all). Overridden
+# by --tasks. For AudioFC:
+#   single_turn_single_call, single_turn_parallel_calls, multi_turn_single_call,
+#   multi_turn_parallel_calls, sequential_dependent_calls, clarification_required,
+#   confirmation_required, no_applicable_tool
+# tasks:
+#   - single_turn_single_call

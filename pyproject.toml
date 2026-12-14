@@ -23,6 +23,9 @@ include = ["lm_toolkit*"]
 [tool.ruff]
 extend-exclude = ["notebooks", "llama.cpp"]
 
+[tool.uv.sources]
+audio-fc = { git = "https://github.com/Liquid4All/audio-fc", rev = "14871d48c967ee2adff5ffff497bb8bb1329aa25" }
+
 [dependency-groups]
 audio = [
     "prompt-toolkit>=3.0.52",
@@ -35,4 +38,7 @@ graphs = [
 splade = [
     "ir-datasets>=0.6.3",
     "mteb[bm25s,xet]>=2.27",
+]
+tool-call = [
+    "audio-fc",
 ]

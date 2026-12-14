@@ -1,104 +1,209 @@
-"""
-Evaluate whether an OpenAI-compatible chat model uses tools correctly.
+r"""
+Evaluate function calling on a tool-calling dataset (e.g. AudioFC), with any
+OpenAI-compatible chat server.
 
-The script loads a YAML config describing one tool-calling scenario: the tool
-schema, the system prompt, examples where the tool should be called, and hard
-negative examples where the model should answer without tools.
+The dataset config (`--config-path`, configs/ds/) selects dataset classes of
+`lm_toolkit/tasks/tool_call` by name, plus their parameters. A dataset class owns
+its protocol: for AudioFC (text transcripts of the spoken requests) the model is
+run and scored by Liquid's own `audio_fc` package, which needs the `tool-call`
+dependency group (`uv run --group tool-call ...`). Each scenario offers
+5-20 candidate tools; sequential tasks run a live loop with simulated lookup
+results. Two scores are reported, `limited` (first response; the whole
+interaction for sequential dependent calls) and `continued` (whole interaction).
 
-For each test case, it sends a chat completion request with `tool_choice="auto"`
-and checks whether the expected function appears in `message.tool_calls`.
-Positive cases may also define expected arguments, allowing the script to verify
-both tool selection and argument extraction.
+Scoring has two stages. The local checks (schemas, call set, IDs, numeric bounds,
+grounding) always run. The semantic check is an LLM judge, enabled with
+`--judge-model` (the leaderboard uses gpt-5.4; it is billed). Without a judge,
+predictions that pass the local checks stay `pending`: `pass` is then a lower
+bound and `pass + pending` an upper bound of the final accuracy. Only a judged
+run gives numbers comparable with the leaderboard.
 
-The goal is to measure whether a model can distinguish between requests that
-require an external action or retrieval step and requests that should be handled
-directly in natural language.
+Results are cached under
+`--results-dir/tool_call/<model>/<dataset>-<N>tools-<judge or local>/<task>.json`,
+one file per dataset task, with every row's prediction and scores. Tasks that
+already have a result are skipped (`--overwrite-strategy only-missing`, the
+default); use `--overwrite-strategy always` to recompute them. `--limit` runs a
+few rows per task as a smoke test and never writes to the cache.
 
-Typical usage:
+The model config (configs/model/) sets what depends on the model: its
+`system_prompt` (appended to the dataset's own system message), `max_tokens` and
+`stop` for the generation, and a `tool_call_parser` for servers that return the
+model's tool calls as raw text instead of `tool_calls` (llama-server does for
+FunctionGemma). All are optional. Use
+`--model` when the server exposes the model under another name (e.g. a
+llama-server `--alias`).
 
-    python3 scripts/tool_calls/evaluate_tool_call.py \\
-      --model mistralai/Ministral-3-3B-Instruct-2512 \\
-      --config configs/tools/student_courses.yaml
+The server must support tool calling (for vLLM `--enable-auto-tool-choice` and
+the tool-call parser of the model; for llama-server `--jinja`), see
+scripts/tool_calls/README.md.
 
-Use `--debug` to print the raw assistant content, structured tool calls, and
-parsed arguments for each request.
+Examples
+--------
+Smoke test, 5 rows per task:
+    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+        --base-url http://localhost:8000/v1 \
+        --model-config configs/model/functiongemma-270m-it.yml --limit 5
 
-Important:
-    When evaluating tool calling through vLLM, the server launch command must
-    include the parameters required for structured tool-call generation and
-    parsing. Passing `tools=[...]` and `tool_choice="auto"` from the client is
-    not enough if the vLLM server was not started with tool-calling support.
+Only the tasks FunctionGemma was trained for (single turn):
+    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+        --model-config configs/model/functiongemma-270m-it.yml \
+        --tasks single_turn_single_call single_turn_parallel_calls
 
-    For Mistral/Ministral models, include at least:
-
-        --enable-auto-tool-choice
-        --tool-call-parser mistral
-
-    See https://docs.vllm.ai/en/stable/features/tool_calling/ for more info
-    on funciton calling with vLLM.
-    See https://github.com/ggml-org/llama.cpp/blob/master/docs/function-calling.md for more info
-    on funciton calling with LlamaCpp.
+Full run with 10 candidate tools per scenario:
+    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+        --base-url http://localhost:8000/v1 \
+        --model-config configs/model/functiongemma-270m-it.yml --num-tools 10
 """
 
 import argparse
+import yaml
+
+from pathlib import Path
 
 import lm_toolkit
 
 from lm_toolkit.backends import OpenAIBackend
-from lm_toolkit.benchmarks.tool_call import load_config
+from lm_toolkit.tasks.tool_call import TOOL_CALL_DATASETS, AbsToolCallDataset, Judge
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Evaluate whether an OpenAI-compatible model calls a specified tool."
+        description="Evaluate an OpenAI-compatible model on a tool-calling dataset."
     )
     parser.add_argument(
         "--base-url",
         default="http://localhost:8000/v1",
         help="OpenAI-compatible endpoint.",
     )
+    parser.add_argument("--api-key", default="EMPTY")
     parser.add_argument(
-        "--api-key",
-        default="EMPTY",
-        help="API key sent to the OpenAI-compatible endpoint.",
+        "--model-config",
+        type=Path,
+        required=True,
+        help="Model configuration YAML (`model`, optional `system_prompt`), "
+        "e.g. configs/model/functiongemma-270m-it.yml.",
     )
     parser.add_argument(
         "--model",
-        required=True,
-        help="Model name served by the backend.",
+        default=None,
+        help="Model name served by the backend, also the results folder name. "
+        "Default: `model` of the model config.",
     )
     parser.add_argument(
-        "--config",
-        required=True,
-        help="Path to YAML config, e.g. configs/tools/student_courses.yaml",
+        "--config-path",
+        type=Path,
+        default=Path("./configs/ds/audio-fc-text.yml"),
+        help="Dataset configuration YAML (configs/ds/).",
     )
     parser.add_argument(
-        "--temperature",
-        type=float,
-        default=0.0,
-        help="Sampling temperature.",
+        "--num-tools",
+        type=int,
+        default=None,
+        help="Candidate tools per scenario (a size the dataset defines, e.g. 5, 10, "
+        "15 or 20 for AudioFC). Default: `num_tools` of the config.",
     )
+    parser.add_argument(
+        "--tasks",
+        nargs="+",
+        default=None,
+        help="Dataset tasks to run, e.g. single_turn_single_call "
+        "single_turn_parallel_calls. Default: `tasks` of the config, else all.",
+    )
+    parser.add_argument(
+        "--judge-model",
+        default=None,
+        help="LLM judge for the semantic checks (AudioFC's leaderboard uses "
+        "gpt-5.4). Needs OPENAI_API_KEY, or --judge-base-url for another "
+        "OpenAI-compatible server, and is billed. Default: no judge, only the "
+        "local checks run.",
+    )
+    parser.add_argument(
+        "--judge-base-url",
+        default=None,
+        help="OpenAI-compatible endpoint of the judge (default: api.openai.com).",
+    )
+    parser.add_argument("--temperature", type=float, default=0.0)
+    parser.add_argument(
+        "--concurrency",
+        type=int,
+        default=8,
+        help="Number of concurrent requests.",
+    )
+    parser.add_argument(
+        "--limit",
+        type=int,
+        default=None,
+        help="Rows per dataset task, for a smoke test. Results are not cached.",
+    )
+    parser.add_argument("--overwrite-strategy", default="only-missing")
+    parser.add_argument("--results-dir", type=Path, default=Path("./results"))
     parser.add_argument(
         "--debug",
         action="store_true",
-        help="Print raw model content and tool calls.",
+        help="Print the first row result of each task as it is computed.",
     )
     return parser.parse_args()
 
 
+def build_datasets(
+    config_path: Path,
+    num_tools: int | None,
+    tasks: list[str] | None,
+) -> list[AbsToolCallDataset]:
+    with config_path.open("r", encoding="utf-8") as f:
+        config = yaml.safe_load(f)
+
+    names = config["tool_call_datasets"]
+    unknown = set(names) - TOOL_CALL_DATASETS.keys()
+    if unknown:
+        raise ValueError(
+            f"Unknown tool_call_datasets {sorted(unknown)}; "
+            f"available: {sorted(TOOL_CALL_DATASETS)}"
+        )
+
+    return [
+        TOOL_CALL_DATASETS[name](
+            num_tools=num_tools or config.get("num_tools"),
+            tasks=tasks or config.get("tasks"),
+        )
+        for name in names
+    ]
+
+
 def main() -> None:
     args = parse_args()
+    datasets = build_datasets(args.config_path, args.num_tools, args.tasks)
 
-    config = load_config(args.config)
+    with args.model_config.open("r", encoding="utf-8") as f:
+        model_config = yaml.safe_load(f)
+
     backend = OpenAIBackend(base_url=args.base_url, api_key=args.api_key)
 
+    judge = None
+    if args.judge_model:
+        from openai import AsyncOpenAI
+
+        judge = Judge(
+            client=AsyncOpenAI(base_url=args.judge_base_url, timeout=120),
+            model=args.judge_model,
+        )
+
     lm_toolkit.evaluate(
-        model=args.model,
-        tasks=[config],
+        model=args.model or model_config["model"],
+        tasks=datasets,
         backend=backend,
         benchmark="tool_call",
         kwargs={
+            "system_prompt": model_config.get("system_prompt"),
+            "judge": judge,
+            "tool_call_parser": model_config.get("tool_call_parser"),
+            "max_tokens": model_config.get("max_tokens"),
+            "stop": model_config.get("stop"),
+            "results_dir": args.results_dir,
+            "overwrite_strategy": args.overwrite_strategy,
             "temperature": args.temperature,
+            "concurrency": args.concurrency,
+            "limit": args.limit,
             "debug": args.debug,
         },
     )

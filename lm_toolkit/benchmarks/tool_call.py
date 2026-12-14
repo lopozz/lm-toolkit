@@ -1,271 +1,249 @@
 """
-Evaluate whether an OpenAI-compatible chat model uses tools correctly.
+Evaluate tool calling on datasets with an OpenAI-compatible chat model.
 
-The evaluator loads a YAML config describing one tool-calling scenario: the tool
-schema, the system prompt, examples where the tool should be called, and hard
-negative examples where the model should answer without tools.
-
-For each test case, it sends a chat completion request with `tool_choice="auto"`
-and checks whether the expected function appears in `message.tool_calls`.
-Positive cases may also define expected arguments, allowing verification of both
-tool selection and argument extraction.
+A dataset is a class of `lm_toolkit.tasks.tool_call` (e.g. LiquidAI/audio-fc, as
+`AudioFCText`). How a dataset is run and scored is its own protocol, implemented by
+its class (`AbsToolCallDataset.predict` and `.score`; for AudioFC, Liquid's
+`audio_fc` package, including its LLM judge). The functions below only turn the
+backend into the `invoke` callable the datasets expect, run the rows concurrently
+and cache one result file per dataset task.
 """
 
-import yaml
 import json
 
+from collections.abc import Callable
 from typing import Any
 from pathlib import Path
-from dataclasses import dataclass
 
 from lm_toolkit.backends import LMBackend
+from lm_toolkit.tasks.tool_call.base import AbsToolCallDataset, Judge
+from lm_toolkit.tool_call_parsers import TOOL_CALL_PARSERS
+
+OVERWRITE_STRATEGIES = ("only-missing", "always")
 
 
-@dataclass(frozen=True)
-class TestCase:
-    text: str
-    should_call: bool
-    expected_arguments: dict[str, Any] | None = None
+def prediction_from_response(
+    response: Any,
+    parser: Callable | None = None,
+) -> dict[str, Any]:
+    """Convert a chat completion to {calls, response_text, generation_meta}.
 
+    With a `parser` (see lm_toolkit.tool_call_parsers), calls the server left as raw
+    text in the content are parsed when it returned no structured `tool_calls`.
+    """
+    choice = response.choices[0]
+    message = choice.message
 
-def load_config(path: str) -> dict[str, Any]:
-    config_path = Path(path)
-
-    if not config_path.exists():
-        raise FileNotFoundError(f"Config file not found: {config_path}")
-
-    with config_path.open("r", encoding="utf-8") as file:
-        config = yaml.safe_load(file)
-
-    if not isinstance(config, dict):
-        raise ValueError(f"Invalid YAML config: {config_path}")
-
-    required_keys = [
-        "tool",
-        "system_prompt",
-        "should_call_tool",
-        "should_not_call_tool",
-    ]
-    missing_keys = [key for key in required_keys if key not in config]
-
-    if missing_keys:
-        raise ValueError(f"Missing required config keys: {', '.join(missing_keys)}")
-
-    return config
-
-
-def build_test_cases(config: dict[str, Any]) -> list[TestCase]:
-    test_cases: list[TestCase] = []
-
-    for item in config["should_call_tool"]:
-        if isinstance(item, str):
-            test_cases.append(TestCase(text=item, should_call=True))
+    calls, invalid = [], []
+    for call in message.tool_calls or []:
+        arguments = call.function.arguments
+        if not isinstance(arguments, dict):
+            try:
+                arguments = json.loads(arguments or "{}")
+            except json.JSONDecodeError:
+                arguments = None
+        if isinstance(arguments, dict):
+            calls.append({"name": call.function.name, "arguments": arguments})
         else:
-            test_cases.append(
-                TestCase(
-                    text=item["text"],
-                    should_call=True,
-                    expected_arguments=item.get("expected_arguments"),
-                )
+            invalid.append(call.function.name)
+
+    content = message.content
+    if not message.tool_calls and parser and content:
+        calls, invalid, content = parser(content)
+
+    meta: dict[str, Any] = {"finish_reason": choice.finish_reason}
+    if invalid:
+        meta["invalid_tool_calls"] = invalid
+    return {
+        "calls": calls,
+        "response_text": content or None,
+        "generation_meta": meta,
+    }
+
+
+def server_messages(
+    messages: list[dict[str, Any]],
+    system_prompt: str | None,
+) -> list[dict[str, Any]]:
+    """Adapt a dataset's chat messages for an OpenAI-compatible server.
+
+    Tool-call arguments become JSON strings, tool results get the `name` of the
+    function they answer (chat templates such as FunctionGemma's need it), and the
+    model config's `system_prompt` is appended to the dataset's own system message.
+    """
+    names: dict[str, str] = {}
+    adapted = []
+    for message in messages:
+        message = dict(message)
+        if message.get("tool_calls"):
+            message["tool_calls"] = [
+                {
+                    **call,
+                    "function": {
+                        **call["function"],
+                        "arguments": json.dumps(call["function"]["arguments"])
+                        if isinstance(call["function"]["arguments"], dict)
+                        else call["function"]["arguments"],
+                    },
+                }
+                for call in message["tool_calls"]
+            ]
+            names.update(
+                {c["id"]: c["function"]["name"] for c in message["tool_calls"]}
             )
+        if message["role"] == "tool":
+            message["name"] = names.get(message["tool_call_id"], "")
+        adapted.append(message)
 
-    for item in config["should_not_call_tool"]:
-        if isinstance(item, str):
-            test_cases.append(TestCase(text=item, should_call=False))
-        else:
-            test_cases.append(TestCase(text=item["text"], should_call=False))
-
-    return test_cases
-
-
-def parse_tool_arguments(arguments: str | dict[str, Any] | None) -> dict[str, Any]:
-    if arguments is None:
-        return {}
-
-    if isinstance(arguments, dict):
-        return arguments
-
-    try:
-        parsed = json.loads(arguments)
-    except json.JSONDecodeError:
-        return {}
-
-    return parsed if isinstance(parsed, dict) else {}
-
-
-def arguments_match(
-    actual_arguments: dict[str, Any],
-    expected_arguments: dict[str, Any] | None,
-) -> bool:
-    """
-    Exact match for expected keys only.
-
-    If the model adds extra keys, they are ignored here because some local
-    models may include harmless extra fields.
-    """
-    if expected_arguments is None:
-        return True
-
-    for key, expected_value in expected_arguments.items():
-        actual_value = actual_arguments.get(key)
-
-        if actual_value != expected_value:
-            return False
-
-    return True
-
-
-def print_result(
-    index: int,
-    test_case: TestCase,
-    did_call_expected_tool: bool,
-    did_match_arguments: bool,
-    called_tool_names: list[str],
-    actual_arguments: dict[str, Any],
-) -> None:
-    expected = "CALL" if test_case.should_call else "NO CALL"
-    actual = "CALL" if did_call_expected_tool else "NO CALL"
-
-    call_ok = did_call_expected_tool == test_case.should_call
-    args_ok = did_match_arguments if test_case.should_call else True
-    status = "PASS" if call_ok and args_ok else "FAIL"
-
-    called = ", ".join(called_tool_names) if called_tool_names else "-"
-    args = json.dumps(actual_arguments, ensure_ascii=False) if actual_arguments else "-"
-
-    print(
-        f"{index:02d}. {status} | expected={expected:<7} actual={actual:<7} "
-        f"called={called} args={args} | {test_case.text}"
-    )
+    if system_prompt and adapted and adapted[0]["role"] == "system":
+        adapted[0]["content"] = f"{adapted[0]['content']}\n{system_prompt}"
+    elif system_prompt:
+        adapted.insert(0, {"role": "system", "content": system_prompt})
+    return adapted
 
 
 def evaluate_tool_call(
     model: str,
-    tasks: list[dict[str, Any]],
+    tasks: list[AbsToolCallDataset],
     backend: LMBackend,
+    results_dir: str | Path = "results",
+    overwrite_strategy: str = "only-missing",
+    system_prompt: str | None = None,
+    judge: Judge | None = None,
+    tool_call_parser: str | None = None,
+    max_tokens: int | None = None,
+    stop: list[str] | None = None,
     temperature: float = 0.0,
+    concurrency: int = 8,
+    limit: int | None = None,
     debug: bool = False,
 ) -> list[dict[str, Any]]:
-    results: list[dict[str, Any]] = []
+    """Evaluate `model` on tool-calling datasets (`tasks`).
 
-    for task in tasks:
-        tool = task["tool"]
-        system_prompt = task["system_prompt"]
-        test_cases = build_test_cases(task)
-        task_name = task.get("name", tool["function"]["name"])
+    One result file is cached per dataset task, in
+    `<results_dir>/tool_call/<model>/<dataset run name>[-<judge>]/<task>.json`.
+    With `only-missing`, tasks that already have a result are loaded instead of
+    rerun; `always` recomputes them. A run with `limit` is a smoke test and is
+    never cached.
 
-        positives_total = 0
-        positives_passed = 0
-        negatives_total = 0
-        negatives_passed = 0
-        argument_total = 0
-        argument_passed = 0
+    `system_prompt` comes from the model config, since the right one depends on
+    the model's chat template; it is appended to the dataset's own system message.
+    `tool_call_parser` names a parser of `lm_toolkit.tool_call_parsers` for servers
+    that return the model's tool calls as raw text. `max_tokens` and `stop` bound
+    and end the generation.
 
-        for index, test_case in enumerate(test_cases, start=1):
-            response = backend.chat_completion(
-                model=model,
-                messages=[
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": test_case.text},
-                ],
-                tools=[tool],
-                tool_choice="auto",
-                temperature=temperature,
-            )
-
-            message = response.choices[0].message
-            tool_calls = message.tool_calls or []
-
-            expected_tool_name = tool["function"]["name"]
-            called_tool_names = [tool_call.function.name for tool_call in tool_calls]
-
-            matching_tool_call = next(
-                (
-                    tool_call
-                    for tool_call in tool_calls
-                    if tool_call.function.name == expected_tool_name
-                ),
-                None,
-            )
-
-            did_call_expected_tool = matching_tool_call is not None
-            actual_arguments: dict[str, Any] = {}
-            did_match_arguments = True
-
-            if matching_tool_call is not None:
-                actual_arguments = parse_tool_arguments(
-                    matching_tool_call.function.arguments
-                )
-                did_match_arguments = arguments_match(
-                    actual_arguments=actual_arguments,
-                    expected_arguments=test_case.expected_arguments,
-                )
-
-            if debug:
-                print()
-                print("DEBUG")
-                print("content:", message.content)
-                print("tool_calls:", tool_calls)
-                print("actual_arguments:", actual_arguments)
-                print()
-
-            call_ok = did_call_expected_tool == test_case.should_call
-
-            if test_case.should_call:
-                positives_total += 1
-                positives_passed += int(call_ok)
-
-                if test_case.expected_arguments is not None:
-                    argument_total += 1
-                    argument_passed += int(did_call_expected_tool and did_match_arguments)
-            else:
-                negatives_total += 1
-                negatives_passed += int(call_ok)
-
-            print_result(
-                index=index,
-                test_case=test_case,
-                did_call_expected_tool=did_call_expected_tool,
-                did_match_arguments=did_match_arguments,
-                called_tool_names=called_tool_names,
-                actual_arguments=actual_arguments,
-            )
-
-        total = positives_total + negatives_total
-        passed = positives_passed + negatives_passed
-
-        print()
-        print("Summary")
-        print(f"Task:            {task_name}")
-        print(f"Tool:            {tool['function']['name']}")
-        print(f"Should call:     {positives_passed}/{positives_total} passed")
-        print(f"Should not call: {negatives_passed}/{negatives_total} passed")
-        print(f"Total calls:     {passed}/{total} passed")
-
-        if argument_total:
-            print(f"Arguments:       {argument_passed}/{argument_total} passed")
-
-        results.append(
-            {
-                "task": task_name,
-                "tool": tool["function"]["name"],
-                "should_call": {
-                    "passed": positives_passed,
-                    "total": positives_total,
-                },
-                "should_not_call": {
-                    "passed": negatives_passed,
-                    "total": negatives_total,
-                },
-                "total": {
-                    "passed": passed,
-                    "total": total,
-                },
-                "arguments": {
-                    "passed": argument_passed,
-                    "total": argument_total,
-                },
-            }
+    `judge` enables the semantic checks of datasets that have them; without one,
+    only the local checks run.
+    """
+    if overwrite_strategy not in OVERWRITE_STRATEGIES:
+        raise ValueError(
+            f"overwrite_strategy must be one of {OVERWRITE_STRATEGIES}, "
+            f"got {overwrite_strategy!r}"
         )
 
-    return results
+    if tool_call_parser and tool_call_parser not in TOOL_CALL_PARSERS:
+        raise ValueError(
+            f"Unknown tool_call_parser {tool_call_parser!r}; "
+            f"available: {sorted(TOOL_CALL_PARSERS)}"
+        )
+    parser = TOOL_CALL_PARSERS.get(tool_call_parser)
+
+    import asyncio
+
+    from lm_toolkit.cache import ResultCache
+
+    async def invoke(messages, tools):
+        response = await asyncio.to_thread(
+            backend.chat_completion,
+            model=model,
+            messages=server_messages(messages, system_prompt),
+            tools=tools,
+            tool_choice="auto",
+            temperature=temperature,
+            max_tokens=max_tokens,
+            stop=stop,
+        )
+        return prediction_from_response(response, parser)
+
+    async def run_rows(dataset: AbsToolCallDataset, rows: list[dict[str, Any]]):
+        slots = asyncio.Semaphore(max(1, concurrency))
+
+        async def run_row(row: dict[str, Any]) -> dict[str, Any]:
+            record = {"id": row["id"], "task": row["task"], "domain": row["domain"]}
+            async with slots:
+                try:
+                    prediction = await dataset.predict(row, invoke)
+                    scores = await dataset.score(row, prediction, judge)
+                    return {
+                        **record,
+                        "prediction": prediction,
+                        "scores": scores,
+                        "error": None,
+                    }
+                except Exception as error:  # a server hiccup must not lose the run
+                    message = f"{type(error).__name__}: {error}"
+                    return {
+                        **record,
+                        "prediction": None,
+                        "scores": dataset.failed_scores(row, message),
+                        "error": message,
+                    }
+
+        return await asyncio.gather(*(run_row(row) for row in rows))
+
+    cache = ResultCache(results_dir, benchmark="tool_call")
+    all_results: list[dict[str, Any]] = []
+
+    for dataset in tasks:
+        dataset.load_data()
+        revision = f"{dataset.run_name}-{judge.model if judge else 'local'}"
+
+        by_task: dict[str, list[dict[str, Any]]] = {}
+        for row in dataset.rows:
+            by_task.setdefault(row["task"], []).append(row)
+
+        for task_name, rows in sorted(by_task.items()):
+            if limit is not None:
+                rows = rows[:limit]
+
+            if (
+                limit is None
+                and overwrite_strategy == "only-missing"
+                and cache.has_result(model, task_name, revision)
+            ):
+                path = cache.result_path(model, task_name, revision)
+                result = json.loads(path.read_text(encoding="utf-8"))
+                print(f"{task_name}: cached ({path})")
+            else:
+                print(f"{task_name}: running {len(rows)} rows...")
+                records = asyncio.run(run_rows(dataset, rows))
+
+                first_error = next((r["error"] for r in records if r["error"]), None)
+                if first_error:
+                    print(f"  first error: {first_error}")
+                if debug:
+                    print(json.dumps(records[0], indent=2, ensure_ascii=False))
+
+                result = {
+                    "metadata": {
+                        "dataset": dataset.metadata.dataset,
+                        "num_tools": dataset.num_tools,
+                        "temperature": temperature,
+                        "system_prompt": system_prompt,
+                        "judge": judge.model if judge else None,
+                        "tool_call_parser": tool_call_parser,
+                        "max_tokens": max_tokens,
+                        "stop": stop,
+                    },
+                    "summary": dataset.summarize(records),
+                    "rows": records,
+                }
+                if limit is None:
+                    path = cache.save_result(result, model, task_name, revision)
+                    print(f"  saved to {path}")
+
+            shown = {k: v for k, v in result["summary"].items() if k != "official"}
+            print(f"  {task_name}: {json.dumps(shown)}")
+            all_results.append(result)
+
+    return all_results
