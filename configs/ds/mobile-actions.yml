@@ -1,6 +1,8 @@
 # Google's Mobile Actions (https://huggingface.co/datasets/google/mobile-actions),
 # evaluation split: 961 single-turn requests for 7 Android tools. Datasets are
-# classes in lm_toolkit/tasks/tool_call/.
+# classes in lm_toolkit/tasks/tool_call/. Scored like AudioFC: pass / fail / pending,
+# with an optional --judge-model for the pending ones (right functions, different
+# arguments).
 tool_call_datasets:
   - mobile-actions
 

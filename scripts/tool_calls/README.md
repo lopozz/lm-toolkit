@@ -4,8 +4,10 @@ This directory contains an evaluator for tool calling with OpenAI-compatible cha
 completion servers. It runs a model on a tool-calling dataset (a class in
 `lm_toolkit/tasks/tool_call`, selected by a config in `configs/ds/`) and scores it
 with the dataset's own protocol. For AudioFC (read from the transcripts of its
-spoken requests) that is Liquid's `audio_fc` package, which also has an optional
-LLM judge. See the docstring of `evaluate_tool_call.py` for the details.
+spoken requests) that is Liquid's `audio_fc` package; Google's Mobile Actions is
+scored by comparing the calls with the reference. Both have an optional LLM judge for
+what the local checks cannot decide. See the docstring of `evaluate_tool_call.py`
+for the details.
 
 The evaluator uses the same client path for vLLM, llama.cpp, and any other
 server that implements `/v1/chat/completions`.

@@ -11,12 +11,17 @@ dependency group (`uv run --group tool-call ...`). Each scenario offers
 results. Two scores are reported, `limited` (first response; the whole
 interaction for sequential dependent calls) and `continued` (whole interaction).
 
-Scoring has two stages. The local checks (schemas, call set, IDs, numeric bounds,
-grounding) always run. The semantic check is an LLM judge, enabled with
-`--judge-model` (the leaderboard uses gpt-5.4; it is billed). Without a judge,
-predictions that pass the local checks stay `pending`: `pass` is then a lower
-bound and `pass + pending` an upper bound of the final accuracy. Only a judged
-run gives numbers comparable with the leaderboard.
+Scoring has two stages in every dataset: local checks that always run, then an
+optional LLM judge, enabled with `--judge-model` (AudioFC's leaderboard uses
+gpt-5.4; it is billed). A prediction that passes the local checks but needs the
+judge stays `pending`: `pass` is then a lower bound and `pass + pending` an upper
+bound of the final accuracy. For AudioFC the local checks are schemas, call set,
+IDs, numeric bounds and grounding, and only a judged run is comparable with the
+leaderboard. For Mobile Actions they compare the calls with the reference: an exact
+match passes, other functions fail, and the right functions with different
+arguments are `pending` (judged with our own prompt, so not comparable with any
+published number). Its summary also keeps the judge-free `strict_accuracy`,
+`lenient_accuracy` and `name_accuracy`.
 
 Results are cached under
 `--results-dir/tool_call/<model>/<dataset>-<N>tools-<judge or local>/<task>.json`,
@@ -112,10 +117,10 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--judge-model",
         default=None,
-        help="LLM judge for the semantic checks (AudioFC's leaderboard uses "
-        "gpt-5.4). Needs OPENAI_API_KEY, or --judge-base-url for another "
-        "OpenAI-compatible server, and is billed. Default: no judge, only the "
-        "local checks run.",
+        help="LLM judge for the predictions the local checks cannot decide "
+        "(AudioFC's leaderboard uses gpt-5.4). Needs OPENAI_API_KEY, or "
+        "--judge-base-url for another OpenAI-compatible server, and is billed. "
+        "Default: no judge, only the local checks run.",
     )
     parser.add_argument(
         "--judge-base-url",
