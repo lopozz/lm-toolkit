@@ -1,0 +1,11 @@
+# Google's Mobile Actions (https://huggingface.co/datasets/google/mobile-actions),
+# evaluation split: 961 single-turn requests for 7 Android tools. Datasets are
+# classes in lm_toolkit/tasks/tool_call/.
+tool_call_datasets:
+  - mobile-actions
+
+# Optional: only run these values of the dataset's `task` (default: all). Overridden
+# by --tasks.
+#   single_call (640 rows), parallel_calls (321 rows)
+# tasks:
+#   - single_call

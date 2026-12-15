@@ -1,4 +1,5 @@
-from lm_toolkit.tasks.tool_call.audio_fc_tool_call import AudioFCText
+from lm_toolkit.tasks.tool_call.audio_fc import AudioFCText
+from lm_toolkit.tasks.tool_call.mobile_actions import MobileActions
 from lm_toolkit.tasks.tool_call.base import (
     AbsToolCallDataset,
     Judge,
@@ -7,12 +8,15 @@ from lm_toolkit.tasks.tool_call.base import (
 
 # Tool-calling datasets keyed by name, so configs can select them by name through
 # `tool_call_datasets`.
-TOOL_CALL_DATASETS = {dataset.metadata.name: dataset for dataset in (AudioFCText,)}
+TOOL_CALL_DATASETS = {
+    dataset.metadata.name: dataset for dataset in (AudioFCText, MobileActions)
+}
 
 __all__ = [
     "AbsToolCallDataset",
     "AudioFCText",
     "Judge",
+    "MobileActions",
     "TOOL_CALL_DATASETS",
     "ToolCallMetadata",
 ]

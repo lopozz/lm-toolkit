@@ -42,6 +42,10 @@ class Judge:
 
 class AbsToolCallDataset(ABC):
     metadata: ClassVar[ToolCallMetadata]
+    # Whether the model config's `system_prompt` is appended to the dataset's own
+    # system message. A dataset whose messages already carry the full prompt
+    # (e.g. the trigger phrase and the date) sets this to False.
+    uses_model_system_prompt: ClassVar[bool] = True
 
     def __init__(self, num_tools: int | None = None, tasks: list[str] | None = None):
         """`num_tools`: size of the candidate tool set, for datasets that define

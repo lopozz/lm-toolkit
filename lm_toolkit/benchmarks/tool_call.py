@@ -127,7 +127,8 @@ def evaluate_tool_call(
     never cached.
 
     `system_prompt` comes from the model config, since the right one depends on
-    the model's chat template; it is appended to the dataset's own system message.
+    the model's chat template; it is appended to the dataset's own system message
+    unless the dataset opts out (`uses_model_system_prompt`).
     `tool_call_parser` names a parser of `lm_toolkit.tool_call_parsers` for servers
     that return the model's tool calls as raw text. `max_tokens` and `stop` bound
     and end the generation.
@@ -152,21 +153,29 @@ def evaluate_tool_call(
 
     from lm_toolkit.cache import ResultCache
 
-    async def invoke(messages, tools):
-        response = await asyncio.to_thread(
-            backend.chat_completion,
-            model=model,
-            messages=server_messages(messages, system_prompt),
-            tools=tools,
-            tool_choice="auto",
-            temperature=temperature,
-            max_tokens=max_tokens,
-            stop=stop,
-        )
-        return prediction_from_response(response, parser)
+    def make_invoke(dataset: AbsToolCallDataset):
+        # A dataset whose messages already carry the system prompt opts out of the
+        # model config's one.
+        prompt = system_prompt if dataset.uses_model_system_prompt else None
+
+        async def invoke(messages, tools):
+            response = await asyncio.to_thread(
+                backend.chat_completion,
+                model=model,
+                messages=server_messages(messages, prompt),
+                tools=tools,
+                tool_choice="auto",
+                temperature=temperature,
+                max_tokens=max_tokens,
+                stop=stop,
+            )
+            return prediction_from_response(response, parser)
+
+        return invoke
 
     async def run_rows(dataset: AbsToolCallDataset, rows: list[dict[str, Any]]):
         slots = asyncio.Semaphore(max(1, concurrency))
+        invoke = make_invoke(dataset)
 
         async def run_row(row: dict[str, Any]) -> dict[str, Any]:
             record = {"id": row["id"], "task": row["task"], "domain": row["domain"]}
