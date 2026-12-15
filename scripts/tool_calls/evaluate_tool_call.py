@@ -14,9 +14,9 @@ interaction for sequential dependent calls) and `continued` (whole interaction).
 Scoring has two stages in every dataset: local checks that always run, then an
 optional LLM judge, enabled with `--judge-model` (AudioFC's leaderboard uses
 gpt-5.4; it is billed). A prediction that passes the local checks but needs the
-judge stays `pending`: `pass` is then a lower bound and `pass + pending` an upper
-bound of the final accuracy. For AudioFC the local checks are schemas, call set,
-IDs, numeric bounds and grounding, and only a judged run is comparable with the
+judge stays `pending`, and `accuracy` is `null` until nothing is pending, so a run
+without a judge has no accuracy. For AudioFC the local checks are schemas, call
+set, IDs, numeric bounds and grounding, and only a judged run is comparable with the
 leaderboard. For Mobile Actions they compare the calls with the reference: an exact
 match passes, other functions fail, and the right functions with different
 arguments are `pending` (judged with our own prompt, so not comparable with any

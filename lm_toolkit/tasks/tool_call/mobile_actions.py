@@ -12,11 +12,11 @@ statuses:
   pending  the functions are right but the arguments differ. A judge decides
            whether the difference matters (a reworded email body is not an error).
 
-Without a judge, `pass` is therefore a lower bound and `pass + pending` an upper
-bound. The judge prompt here is our own, not Liquid's, so judged scores are not
-comparable with the AudioFC leaderboard. Whatever the judge says, the summary also
-keeps the judge-free numbers: `strict_accuracy` (exact match), `lenient_accuracy`
-(expected arguments present, extras allowed) and `name_accuracy`.
+Without a judge, `accuracy` is undefined while rows are pending. The judge prompt
+here is our own, not Liquid's, so judged scores are not comparable with the AudioFC
+leaderboard. Whatever the judge says, the summary also keeps the judge-free numbers:
+`strict_accuracy` (exact match), `lenient_accuracy` (expected arguments present,
+extras allowed) and `name_accuracy`.
 """
 
 import hashlib
@@ -268,8 +268,8 @@ class MobileActions(AbsToolCallDataset):
         """`pass`, `fail` and `pending` count the verdicts. `pending` means the
         functions were right and the arguments differed, and a judge is needed.
         `accuracy` is only defined once nothing is pending, so it is `None` in a run
-        without a judge; `lower_bound` and `upper_bound` then bracket it. The three
-        judge-free rates (`strict`, `lenient`, `name`) never depend on a judge."""
+        without a judge. The three judge-free rates (`strict`, `lenient`, `name`)
+        never depend on a judge, and stand in for it."""
         scores = [record["scores"][0]["score"] for record in records]
         count = Counter(s["status"] for s in scores)
 
@@ -283,8 +283,6 @@ class MobileActions(AbsToolCallDataset):
             "fail": count["fail"],
             "pending": count["pending"],
             "accuracy": None if count["pending"] else rate(count["pass"]),
-            "lower_bound": rate(count["pass"]),
-            "upper_bound": rate(count["pass"] + count["pending"]),
             "strict_accuracy": rate(sum(s["exact_ok"] for s in scores)),
             "lenient_accuracy": rate(sum(s["lenient_ok"] for s in scores)),
             "name_accuracy": rate(sum(s["names_ok"] for s in scores)),

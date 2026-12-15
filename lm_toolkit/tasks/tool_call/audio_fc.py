@@ -167,10 +167,9 @@ class AudioFCText(AbsToolCallDataset):
     def summarize(self, records: list[dict[str, Any]]) -> dict[str, Any]:
         """Counts by status per mode. `pending` means the local checks passed and
         a judge is still needed. `accuracy` (pass / samples, in %) is only defined
-        once nothing is pending, so it is `None` in a run without a judge;
-        `upper_bound` is then the best it could be, counting every pending as a
-        pass. `official` is the package's own aggregate, present when every score
-        is final."""
+        once nothing is pending, so it is `None` in a run without a judge.
+        `official` is the package's own aggregate, present when every score is
+        final."""
         scores = {mode: [] for mode in MODES}
         for record in records:
             for item in record["scores"]:
@@ -189,9 +188,6 @@ class AudioFCText(AbsToolCallDataset):
                 "pending": counts["pending"],
                 "accuracy": counts["pass"] / len(items) * 100
                 if items and not counts["pending"]
-                else None,
-                "upper_bound": (counts["pass"] + counts["pending"]) / len(items) * 100
-                if items
                 else None,
             }
 
