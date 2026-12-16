@@ -29,7 +29,7 @@ from lm_toolkit.tasks.tool_call.base import (
     Judge,
     ToolCallMetadata,
 )
-from lm_toolkit.tool_call_scoring import (
+from lm_toolkit.tasks.tool_call.scoring import (
     FLAGS,
     expected_calls,
     score_calls,

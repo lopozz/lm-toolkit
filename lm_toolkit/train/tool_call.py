@@ -3,7 +3,7 @@
 `ToolCallEvalCallback` is a `transformers.TrainerCallback` (it works with `Trainer`,
 TRL's `SFTTrainer` and Unsloth). Every `every` steps it generates the tool calls of
 a dataset with the model being trained and scores them with the same functions the
-benchmarks use (`lm_toolkit.tool_call_scoring`), so the training curves and the
+benchmarks use (`lm_toolkit.tasks.tool_call.scoring`), so the training curves and the
 benchmark numbers share one definition. The dataset rows follow Google's Mobile
 Actions: `messages` (system/developer, user, then the assistant reference with its
 `tool_calls`) and `tools`.
@@ -23,8 +23,12 @@ from typing import Any
 
 from transformers import TrainerCallback
 
-from lm_toolkit.tool_call_parsers import TOOL_CALL_PARSERS
-from lm_toolkit.tool_call_scoring import expected_calls, score_calls, summarize_calls
+from lm_toolkit.tasks.tool_call.parsers import TOOL_CALL_PARSERS
+from lm_toolkit.tasks.tool_call.scoring import (
+    expected_calls,
+    score_calls,
+    summarize_calls,
+)
 
 
 def _set_mode(model, inference: bool) -> None:

@@ -17,7 +17,7 @@ from pathlib import Path
 
 from lm_toolkit.backends import LMBackend
 from lm_toolkit.tasks.tool_call.base import AbsToolCallDataset, Judge
-from lm_toolkit.tool_call_parsers import TOOL_CALL_PARSERS
+from lm_toolkit.tasks.tool_call.parsers import TOOL_CALL_PARSERS
 
 OVERWRITE_STRATEGIES = ("only-missing", "always")
 
@@ -28,8 +28,8 @@ def prediction_from_response(
 ) -> dict[str, Any]:
     """Convert a chat completion to {calls, response_text, generation_meta}.
 
-    With a `parser` (see lm_toolkit.tool_call_parsers), calls the server left as raw
-    text in the content are parsed when it returned no structured `tool_calls`.
+    With a `parser` (see lm_toolkit.tasks.tool_call.parsers), calls the server left
+    as raw text in the content are parsed when it returned no structured `tool_calls`.
     """
     choice = response.choices[0]
     message = choice.message
@@ -129,9 +129,9 @@ def evaluate_tool_call(
     `system_prompt` comes from the model config, since the right one depends on
     the model's chat template; it is appended to the dataset's own system message
     unless the dataset opts out (`uses_model_system_prompt`).
-    `tool_call_parser` names a parser of `lm_toolkit.tool_call_parsers` for servers
-    that return the model's tool calls as raw text. `max_tokens` and `stop` bound
-    and end the generation.
+    `tool_call_parser` names a parser of `lm_toolkit.tasks.tool_call.parsers` for
+    servers that return the model's tool calls as raw text. `max_tokens` and `stop`
+    bound and end the generation.
 
     `judge` enables the semantic checks of datasets that have them; without one,
     only the local checks run.

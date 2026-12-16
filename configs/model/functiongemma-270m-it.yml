@@ -6,7 +6,7 @@ model: google/functiongemma-270m-it
 system_prompt: You are a model that can do function calling with the following functions
 
 # llama-server doesn't parse FunctionGemma's `<start_function_call>call:name{...}`
-# format, so the calls are parsed from the text (lm_toolkit/tool_call_parsers.py).
+# format, so the calls are parsed from the text (lm_toolkit/tasks/tool_call/parsers.py).
 tool_call_parser: functiongemma
 
 # The guide asks for <start_function_response> as an extra stop sequence; the
