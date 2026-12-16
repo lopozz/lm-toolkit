@@ -12,7 +12,6 @@ and cache one result file per dataset task.
 import json
 
 from collections.abc import Callable
-from itertools import permutations
 from typing import Any
 from pathlib import Path
 
@@ -21,54 +20,6 @@ from lm_toolkit.tasks.tool_call.base import AbsToolCallDataset, Judge
 from lm_toolkit.tool_call_parsers import TOOL_CALL_PARSERS
 
 OVERWRITE_STRATEGIES = ("only-missing", "always")
-
-
-# Deterministic comparison of predicted tool calls with reference ones, for the
-# datasets that score with plain equality (Mobile Actions). Strings are compared
-# ignoring case and surrounding whitespace, and calls are paired one to one in any
-# order.
-
-
-def normalize(value: Any) -> Any:
-    if isinstance(value, str):
-        return value.strip().casefold()
-    if isinstance(value, list):
-        return [normalize(item) for item in value]
-    if isinstance(value, dict):
-        return {key: normalize(item) for key, item in value.items()}
-    return value
-
-
-def names_match(actual: list[dict], expected: list[dict]) -> bool:
-    """The same functions are called, the same number of times, in any order."""
-    return sorted(call["name"] for call in actual) == sorted(
-        call["name"] for call in expected
-    )
-
-
-def arguments_match(actual: dict, expected: dict, strict: bool) -> bool:
-    """`strict`: the arguments are exactly the expected ones. Otherwise every
-    expected argument must have the expected value and extra ones are allowed."""
-    actual, expected = normalize(actual), normalize(expected)
-    if strict:
-        return actual == expected
-    return all(
-        key in actual and actual[key] == value for key, value in expected.items()
-    )
-
-
-def calls_match(actual: list[dict], expected: list[dict], strict: bool) -> bool:
-    """Some one-to-one pairing of the calls matches by name and arguments."""
-    if len(actual) != len(expected):
-        return False
-    return any(
-        all(
-            call["name"] == reference["name"]
-            and arguments_match(call["arguments"], reference["arguments"], strict)
-            for call, reference in zip(order, expected)
-        )
-        for order in permutations(actual)
-    )
 
 
 def prediction_from_response(

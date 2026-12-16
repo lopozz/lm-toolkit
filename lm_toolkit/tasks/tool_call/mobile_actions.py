@@ -29,6 +29,12 @@ from lm_toolkit.tasks.tool_call.base import (
     Judge,
     ToolCallMetadata,
 )
+from lm_toolkit.tool_call_scoring import (
+    FLAGS,
+    expected_calls,
+    score_calls,
+    summarize_calls,
+)
 
 JUDGE_PROMPT = """You grade the function calls of an Android assistant.
 
@@ -107,14 +113,7 @@ class MobileActions(AbsToolCallDataset):
 
         for index, sample in enumerate(samples):
             developer, user, assistant = sample["messages"]
-            expected = []
-            for call in assistant["tool_calls"]:
-                arguments = call["function"]["arguments"]
-                if isinstance(arguments, str):
-                    arguments = json.loads(arguments)
-                expected.append(
-                    {"name": call["function"]["name"], "arguments": arguments}
-                )
+            expected = expected_calls(assistant)
 
             rows.append(
                 {
@@ -143,16 +142,12 @@ class MobileActions(AbsToolCallDataset):
         prediction: dict[str, Any],
         judge: Judge | None,
     ) -> list[dict[str, Any]]:
-        # Imported here: the benchmark module imports the dataset classes at load time.
-        from lm_toolkit.benchmarks.tool_call import calls_match, names_match
-
         calls = prediction["calls"]
         expected = row["expected_calls"]
         meta = prediction.get("generation_meta", {})
 
-        names_ok = names_match(calls, expected)
-        lenient_ok = names_ok and calls_match(calls, expected, strict=False)
-        exact_ok = names_ok and calls_match(calls, expected, strict=True)
+        flags = score_calls(calls, expected)
+        names_ok, lenient_ok, exact_ok = (flags[flag] for flag in FLAGS)
 
         extra: dict[str, Any] = {}
         if exact_ok:
@@ -283,7 +278,5 @@ class MobileActions(AbsToolCallDataset):
             "fail": count["fail"],
             "pending": count["pending"],
             "accuracy": None if count["pending"] else rate(count["pass"]),
-            "strict_accuracy": rate(sum(s["exact_ok"] for s in scores)),
-            "lenient_accuracy": rate(sum(s["lenient_ok"] for s in scores)),
-            "name_accuracy": rate(sum(s["names_ok"] for s in scores)),
+            **summarize_calls(scores),
         }
