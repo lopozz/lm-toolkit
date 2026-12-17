@@ -12,7 +12,10 @@ vary, as dotted paths (`training.learning_rate`, `lora.r`):
     project: my-project              # Trackio project of the runs (default: the study)
     train_config: configs/train/functiongemma-mobile-actions.yml
     sampler: tpe                     # tpe | random | grid
-    n_trials: 20                     # grid: default is the whole grid
+    n_trials: 20                     # trials of each call; grid: default is the whole grid
+    timeout: 3600                    # seconds after which no new trial starts (optional)
+    seed: 3407                       # of the sampler
+    output_dir: outputs/optuna       # study database, trials and runs: <output_dir>/<study>/
     objective: val_strict_accuracy   # a metric of finetune.py's result (below)
     direction: maximize
     fixed:                           # settings of every trial
@@ -45,8 +48,8 @@ The first coarse grid, all 9 combinations:
     uv run python scripts/train/search_hyperparameters.py \
         --config-path configs/train/search-mobile-actions-grid.yml
 
-More trials for a study that already ran:
-    ... --n-trials 40
+More trials for a study that already ran: run the same command again, it adds
+`n_trials` more (a grid stops by itself when every combination is done).
 """
 
 import argparse
@@ -100,6 +103,9 @@ class SearchConfig(BaseModel):
     project: str | None = None
     sampler: Literal["tpe", "random", "grid"] = "tpe"
     n_trials: int | None = None
+    timeout: int | None = None
+    seed: int = 3407
+    output_dir: Path = Path("outputs/optuna")
     direction: Literal["minimize", "maximize"] | None = None
     fixed: dict[str, Any] = {}
 
@@ -124,27 +130,6 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         required=True,
         help="Search config YAML (configs/train/search-*.yml).",
-    )
-    parser.add_argument(
-        "--n-trials",
-        type=int,
-        default=None,
-        help="Trials to run in this call. Default: `n_trials` of the config.",
-    )
-    parser.add_argument("--sampler", choices=("tpe", "random", "grid"), default=None)
-    parser.add_argument(
-        "--timeout",
-        type=int,
-        default=None,
-        help="Stop starting trials after this many seconds.",
-    )
-    parser.add_argument("--seed", type=int, default=3407, help="Seed of the sampler.")
-    parser.add_argument(
-        "--output-dir",
-        type=Path,
-        default=Path("outputs/optuna"),
-        help="The study database, the result of every trial and the trials table "
-        "go to <output-dir>/<study>/.",
     )
     return parser.parse_args()
 
@@ -172,9 +157,6 @@ def main() -> None:
     with args.config_path.open("r", encoding="utf-8") as f:
         search = SearchConfig.model_validate(yaml.safe_load(f))
     base = TrainConfig.from_yaml(search.train_config)
-    sampler_name = args.sampler or search.sampler
-    if sampler_name == "grid" and search.sampler != "grid":
-        SearchConfig.model_validate({**search.model_dump(), "sampler": "grid"})
 
     # A wrong path or value in `fixed` or `space` fails here, before any trial runs.
     base.with_overrides(
@@ -185,7 +167,7 @@ def main() -> None:
     # traceback for a crashed run).
     optuna.logging.set_verbosity(optuna.logging.ERROR)
 
-    out_dir = args.output_dir / search.study
+    out_dir = search.output_dir / search.study
     out_dir.mkdir(parents=True, exist_ok=True)
     storage = f"sqlite:///{(out_dir / 'study.db').resolve()}"
     study = optuna.create_study(
@@ -197,7 +179,7 @@ def main() -> None:
     # The same seed on every call would replay the same random trials after a
     # resume: move it along with the trials already done.
     study.sampler = make_sampler(
-        sampler_name, search.space, args.seed + len(study.trials)
+        search.sampler, search.space, search.seed + len(study.trials)
     )
 
     def objective(trial: optuna.Trial) -> float:
@@ -252,11 +234,10 @@ def main() -> None:
         )
         return result["metrics"][search.objective]
 
-    n_trials = args.n_trials or search.n_trials
     study.optimize(
         objective,
-        n_trials=n_trials,
-        timeout=args.timeout,
+        n_trials=search.n_trials,
+        timeout=search.timeout,
         # A trial whose run crashes (e.g. out of memory) fails, the search goes on.
         catch=(subprocess.CalledProcessError,),
     )

@@ -40,9 +40,9 @@ training:
   logging_steps: 5
 
 evaluation:
-  val_size: 400         # the first N train rows are the validation ones (no shuffling)
+  val_size: 400         # the first N train rows are the validation ones
   evals: 3
-  train_eval_rows: 50   # training rows scored with the same metrics (overfitting)
+  train_eval_rows: 50   # training rows scored with the evaluation metrics
 
 tracking:
   report_to: trackio    # none to disable
