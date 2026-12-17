@@ -1,22 +1,22 @@
 r"""
-Hyperparameter search for scripts/train/finetune.py, with Optuna.
+Hyperparameter search over the settings of a training config, with Optuna.
 
-Every trial is one run of `finetune.py` in its own process (so GPU memory and
-Unsloth's state never leak from one trial to the next), logged to Trackio as a run of
-`project`. Optuna only chooses the settings of the next trial and keeps the score of
-each. The script knows nothing about the model or the dataset: those are in the
-training config (`train_config`), and the search config says which of its settings to
-vary, as dotted paths (`training.learning_rate`, `lora.r`):
+Every trial is one run of a training script (`script`) in its own process, logged 
+to Trackio as a run of `project`.
+Optuna only chooses the settings of the next trial and keeps the score of each. 
+The training script takes `--config-path`, and at the end writes `result.json` 
+with a `metrics` dict to `<tracking.output_dir>/<tracking.run_name>/`:
 
-    study: my-study                  # Optuna study, also the prefix of the run names
+    study: my-study                  # Optuna study, also the prefix of the run names (<study>-t000, ...)
     project: my-project              # Trackio project of the runs (default: the study)
+    script: scripts/train/unsloth_lora_finetune.py   # the training script of a trial
     train_config: configs/train/functiongemma-mobile-actions.yml
     sampler: tpe                     # tpe | random | grid
     n_trials: 20                     # trials of each call; grid: default is the whole grid
     timeout: 3600                    # seconds after which no new trial starts (optional)
     seed: 3407                       # of the sampler
     output_dir: outputs/optuna       # study database, trials and runs: <output_dir>/<study>/
-    objective: val_strict_accuracy   # a metric of finetune.py's result (below)
+    objective: val_strict_accuracy   # a key of `metrics` in the result (below)
     direction: maximize
     fixed:                           # settings of every trial
       training.max_steps: 300
@@ -29,10 +29,10 @@ integers). `grid` needs `values` for every parameter, and tries every combinatio
 once. Every trial gets its own training config, written to
 `<output-dir>/<study>/trial-NNN.yml`: the base config with `fixed` and the sampled
 values applied (a wrong path or value fails at the start, before any trial runs). The
-metrics a trial can be scored on are the keys of `metrics` in the result of
-`finetune.py`: `eval_loss`, plus those of the dataset (`val_strict_accuracy`,
-`val_lenient_accuracy`, `val_name_accuracy`, and `train_*` for the training rows of
-the `mobile-actions` dataset).
+metrics a trial can be scored on are the keys of `metrics` in the result of the
+training script: for the repo's one, `eval_loss`, plus those of the dataset
+(`val_strict_accuracy`, `val_lenient_accuracy`, `val_name_accuracy`, and `train_*` for
+the training rows of the `mobile-actions` dataset).
 
 The study lives in a SQLite file, so a stopped search resumes with the same command
 (trials already done count) and several workers can share it. The runs are in Trackio:
@@ -67,8 +67,11 @@ from pydantic import BaseModel, ConfigDict, model_validator
 
 from lm_toolkit.train.config import TrainConfig
 
-FINETUNE = Path(__file__).with_name("finetune.py")
 MINIMIZED = ("eval_loss",)
+
+
+class TrialFailed(Exception):
+    """A trial whose run left no usable score: it fails, the search goes on."""
 
 
 class ParamSpace(BaseModel):
@@ -97,6 +100,7 @@ class SearchConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     study: str
+    script: Path
     train_config: Path
     objective: str
     space: dict[str, ParamSpace]
@@ -123,7 +127,7 @@ class SearchConfig(BaseModel):
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Hyperparameter search for scripts/train/finetune.py with Optuna."
+        description="Hyperparameter search over a training config, with Optuna."
     )
     parser.add_argument(
         "--config-path",
@@ -184,13 +188,8 @@ def main() -> None:
 
     def objective(trial: optuna.Trial) -> float:
         params = {key: suggest(trial, key, spec) for key, spec in search.space.items()}
-        short = "-".join(
-            f"{key.split('.')[-1]}{value:g}"
-            if isinstance(value, float)
-            else f"{key.split('.')[-1]}{value}"
-            for key, value in params.items()
-        )
-        run_name = f"{search.study}-t{trial.number:03d}-{short}"
+        # The settings of the trial are in the run's config (Trackio) and in trial-NNN.yml.
+        run_name = f"{search.study}-t{trial.number:03d}"
         runs_dir = out_dir / "runs"
         result_path = runs_dir / run_name / "result.json"
         result_path.unlink(missing_ok=True)
@@ -206,7 +205,12 @@ def main() -> None:
             }
         ).to_yaml(config_path)
 
-        command = [sys.executable, str(FINETUNE), "--config-path", str(config_path)]
+        command = [
+            sys.executable,
+            str(search.script),
+            "--config-path",
+            str(config_path),
+        ]
         print(f"\n[trial {trial.number}] {run_name}", flush=True)
         try:
             subprocess.run(command, check=True)
@@ -218,28 +222,30 @@ def main() -> None:
             )
             raise
 
-        result = json.loads(result_path.read_text())
-        trial.set_user_attr("run_name", run_name)
-        for key, value in result["metrics"].items():
-            trial.set_user_attr(key, value)
-        if result["metrics"].get(search.objective) is None:
-            raise ValueError(
-                f"`{search.objective}` is not in the result of the run: "
-                f"{sorted(result['metrics'])}"
+        try:
+            metrics = json.loads(result_path.read_text())["metrics"]
+            score = metrics[search.objective]
+            if not isinstance(score, (int, float)):
+                raise TypeError(f"{search.objective} = {score!r}")
+        except (OSError, ValueError, KeyError, TypeError) as error:
+            message = (
+                f"no usable `{search.objective}` in {result_path} "
+                f"({type(error).__name__}: {error})"
             )
-        print(
-            f"[trial {trial.number}] {search.objective} = "
-            f"{result['metrics'][search.objective]:.4g}",
-            flush=True,
-        )
-        return result["metrics"][search.objective]
+            print(f"[trial {trial.number}] {message}. The search goes on.", flush=True)
+            raise TrialFailed(message) from error
+
+        trial.set_user_attr("run_name", run_name)
+        for key, value in metrics.items():
+            trial.set_user_attr(key, value)
+        print(f"[trial {trial.number}] {search.objective} = {score:.4g}", flush=True)
+        return score
 
     study.optimize(
         objective,
         n_trials=search.n_trials,
         timeout=search.timeout,
-        # A trial whose run crashes (e.g. out of memory) fails, the search goes on.
-        catch=(subprocess.CalledProcessError,),
+        catch=(subprocess.CalledProcessError, TrialFailed),
     )
 
     table = study.trials_dataframe()
