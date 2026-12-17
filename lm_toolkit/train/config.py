@@ -1,4 +1,4 @@
-"""The config of a fine-tuning run (configs/train/*.yml), read by scripts/train/finetune.py.
+"""The config of a fine-tuning run (configs/train/*.yml), read by scripts/train/unsloth_lora_finetune.py.
 
 One YAML file describes a whole run: the model, the dataset and the settings of LoRA,
 the training, the evaluation and the tracking. The defaults live here, on the fields,
@@ -84,6 +84,12 @@ class EvaluationConfig(Section):
         ge=0,
         description="Train rows scored with the dataset's metrics, to see overfitting. "
         "0 skips them.",
+    )
+    generate_metrics: bool = Field(
+        True,
+        description="Score the dataset's own metrics (for Mobile Actions: generate the "
+        "calls and score them) at every evaluation. False: only the evaluation loss, "
+        "which is much faster; a search on `eval_loss` doesn't need the rest.",
     )
 
 

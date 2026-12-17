@@ -15,7 +15,7 @@ At the end the metrics and the config of the run are written to
 
 Examples
 --------
-    uv run python scripts/train/finetune.py \
+    uv run python scripts/train/unsloth_lora_finetune.py \
         --config-path configs/train/functiongemma-mobile-actions.yml
 
 Another model and dataset: a config with
@@ -160,8 +160,10 @@ def main() -> None:
 
     print(f"Ready to train after {time.perf_counter() - started:.0f}s")
 
-    callbacks = dataset.callbacks(
-        trainer, train, val, config.evaluation.train_eval_size
+    callbacks = (
+        dataset.callbacks(trainer, train, val, config.evaluation.train_eval_size)
+        if config.evaluation.generate_metrics
+        else []
     )
     for callback in callbacks:
         trainer.add_callback(callback)

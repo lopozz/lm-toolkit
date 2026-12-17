@@ -5,15 +5,17 @@
 # The grid sampler needs `values` for every parameter.
 study: mobile-actions-grid
 project: functiongemma-mobile-actions-search
+script: scripts/train/unsloth_lora_finetune.py
 train_config: configs/train/functiongemma-mobile-actions.yml
 sampler: grid
 
-objective: val_strict_accuracy
-direction: maximize
+objective: eval_loss   # the validation loss, lower is better
+direction: minimize
 
 fixed:               # settings of the training config, as dotted paths
   training.max_steps: 300
   evaluation.num_evals: 3
+  evaluation.generate_metrics: false   # eval_loss only: no generation, much faster
 
 space:
   training.learning_rate: {values: [1.0e-4, 2.0e-4, 4.0e-4]}

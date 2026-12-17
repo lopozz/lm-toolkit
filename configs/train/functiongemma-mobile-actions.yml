@@ -1,6 +1,6 @@
-# A full run of scripts/train/finetune.py: FunctionGemma 270M on Google's Mobile
+# A full run of scripts/train/unsloth_lora_finetune.py: FunctionGemma 270M on Google's Mobile
 # Actions with LoRA.
-#   uv run python scripts/train/finetune.py \
+#   uv run python scripts/train/unsloth_lora_finetune.py \
 #       --config-path configs/train/functiongemma-mobile-actions.yml
 # Every setting and its default is in lm_toolkit/train/config.py: a key left out
 # takes the default, a misspelled key is an error. The values follow Unsloth's LoRA
@@ -31,8 +31,8 @@ training:
   learning_rate: 2.0e-4
   # epochs: 1
   max_steps: 100
-  batch_size: 4         # per device; effective batch = batch_size x accumulation
-  gradient_accumulation_steps: 4
+  batch_size: 16         # per device; effective batch = batch_size x accumulation
+  gradient_accumulation_steps: 1
   warmup_ratio: 0.05
   weight_decay: 0.01
   lr_scheduler_type: linear
