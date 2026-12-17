@@ -12,8 +12,9 @@ the results cache, whatever the dataset. Datasets are registered in
 
 from abc import ABC, abstractmethod
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
 from typing import Any, ClassVar
+
+from pydantic import BaseModel, ConfigDict
 
 # Calls the model: (chat messages, tools) -> {"calls": [{"name", "arguments"}],
 # "response_text": str | None, "generation_meta": {...}}.
@@ -22,8 +23,9 @@ Invoke = Callable[
 ]
 
 
-@dataclass(frozen=True)
-class ToolCallMetadata:
+class ToolCallMetadata(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     name: str
     description: str
     reference: str
@@ -32,9 +34,10 @@ class ToolCallMetadata:
     split: str = "test"
 
 
-@dataclass(frozen=True)
-class Judge:
+class Judge(BaseModel):
     """An LLM judge for semantic checks: an `openai.AsyncOpenAI` client and model."""
+
+    model_config = ConfigDict(frozen=True)
 
     client: Any
     model: str

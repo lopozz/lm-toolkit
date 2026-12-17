@@ -1,0 +1,20 @@
+# A coarse grid over the two settings that matter most, every combination once
+# (9 trials):
+#   uv run python scripts/train/search_hyperparameters.py \
+#       --config-path configs/train/search-mobile-actions-grid.yml
+# The grid sampler needs `values` for every parameter.
+study: mobile-actions-grid
+project: functiongemma-mobile-actions-search
+train_config: configs/train/functiongemma-mobile-actions.yml
+sampler: grid
+
+objective: val_strict_accuracy
+direction: maximize
+
+fixed:               # settings of the training config, as dotted paths
+  training.max_steps: 300
+  evaluation.evals: 3
+
+space:
+  training.learning_rate: {values: [1.0e-4, 2.0e-4, 4.0e-4]}
+  lora.r: {values: [8, 16, 64]}

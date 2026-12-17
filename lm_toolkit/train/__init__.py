@@ -1,0 +1,10 @@
+from lm_toolkit.train.datasets import AbsTrainDataset, HFChatDataset
+from lm_toolkit.train.mobile_actions import MobileActionsTrain
+
+# Training datasets keyed by name, so configs can select them by name through
+# `dataset: {name: ...}` (see scripts/train/finetune.py).
+TRAIN_DATASETS = {
+    dataset.name: dataset for dataset in (HFChatDataset, MobileActionsTrain)
+}
+
+__all__ = ["AbsTrainDataset", "HFChatDataset", "MobileActionsTrain", "TRAIN_DATASETS"]

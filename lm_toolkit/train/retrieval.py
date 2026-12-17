@@ -11,26 +11,25 @@ different datasets commonly reuse generic ids (e.g. "c0", "q0").
 
     combined = combine_datasets(
         [
-            DatasetSpec("mmarco_it_75k", max_tokens=400),
-            DatasetSpec("sberquad_mteb_itquad"),
+            DatasetSpec(name="mmarco_it_75k", max_tokens=400),
+            DatasetSpec(name="sberquad_mteb_itquad"),
         ],
         split="train",
     )
     combined["corpus"], combined["queries"], combined["qrels"]
 """
 
-from dataclasses import dataclass
 from pathlib import Path
 
 from datasets import Dataset, Value, concatenate_datasets
+from pydantic import BaseModel
 from transformers import AutoTokenizer
 
 DATA_DIR = Path(__file__).resolve().parent.parent.parent / "data"
 DEFAULT_TOKENIZER = "nickprock/splade-bert-base-italian-xxl-uncased-cv"
 
 
-@dataclass
-class DatasetSpec:
+class DatasetSpec(BaseModel):
     name: str
     min_tokens: int | None = None
     max_tokens: int | None = None

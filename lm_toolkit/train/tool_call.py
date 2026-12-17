@@ -1,22 +1,33 @@
 """Tool-calling metrics during fine-tuning.
 
 `ToolCallEvalCallback` is a `transformers.TrainerCallback` (it works with `Trainer`,
-TRL's `SFTTrainer` and Unsloth). Every `every` steps it generates the tool calls of
-a dataset with the model being trained and scores them with the same functions the
-benchmarks use (`lm_toolkit.tasks.tool_call.scoring`), so the training curves and the
-benchmark numbers share one definition. The dataset rows follow Google's Mobile
-Actions: `messages` (system/developer, user, then the assistant reference with its
+TRL's `SFTTrainer` and Unsloth). Each time the trainer evaluates (`eval_strategy`
+and `eval_steps` of its arguments, so there is one schedule for the loss and for
+these metrics), it generates the tool calls of a dataset with the model being
+trained and scores them with the same functions the benchmarks use
+(`lm_toolkit.tasks.tool_call.scoring`), so the training curves and the benchmark
+numbers share one definition. The dataset rows follow Google's Mobile Actions:
+`messages` (system/developer, user, then the assistant reference with its
 `tool_calls`) and `tools`.
 
-    trainer.add_callback(ToolCallEvalCallback(tokenizer, split["test"], "eval"))
     trainer.add_callback(
-        ToolCallEvalCallback(tokenizer, split["train"].select(range(50)), "train")
+        ToolCallEvalCallback(
+            trainer, {"test": split["test"], "train": split["train"].select(range(50))}
+        )
     )
 
-Each evaluation prints the metrics and appends them to `trainer.state.log_history`:
-`{prefix}_name_accuracy`, `{prefix}_lenient_accuracy` and `{prefix}_strict_accuracy`
-(in %, as in the benchmark summaries).
+The metrics are logged with `trainer.log`, so every reporting backend of the trainer
+(Trackio, W&B, TensorBoard, ...) gets them next to the loss. The keys follow the
+trainer's convention for several eval datasets, `eval_{name}_{metric}`, e.g.
+`eval_test_strict_accuracy` (Trackio shows it as `eval/test_strict_accuracy`) for a
+dataset named `test`, with
+the metrics `name_accuracy`, `lenient_accuracy` and `strict_accuracy` in %, as in
+the benchmark summaries.
+
+Generation is slow: keep the datasets small and `eval_steps` large.
 """
+
+import time
 
 from collections.abc import Callable
 from typing import Any
@@ -49,71 +60,97 @@ def evaluate_tool_calls(
     dataset,
     parser: Callable | str = "functiongemma",
     max_new_tokens: int = 256,
+    batch_size: int = 8,
 ) -> dict[str, float | None]:
     """Greedy-generate the calls of every row of `dataset` and return the accuracies
-    (`name_accuracy`, `lenient_accuracy`, `strict_accuracy`, in %)."""
+    (`name_accuracy`, `lenient_accuracy`, `strict_accuracy`, in %). Rows are generated
+    `batch_size` at a time, with the prompts padded on the left."""
     if isinstance(parser, str):
         parser = TOOL_CALL_PARSERS[parser]
 
+    rows = list(dataset)
+    padding_side = tokenizer.padding_side
+    tokenizer.padding_side = "left"
     _set_mode(model, inference=True)
     try:
         scores = []
-        for row in dataset:
-            *prompt_messages, reference = row["messages"]
-            prompt = tokenizer.apply_chat_template(
-                prompt_messages,
-                tools=row["tools"],
-                tokenize=False,
-                add_generation_prompt=True,
-            )
+        for start in range(0, len(rows), batch_size):
+            batch = rows[start : start + batch_size]
+            prompts = [
+                tokenizer.apply_chat_template(
+                    row["messages"][:-1],
+                    tools=row["tools"],
+                    tokenize=False,
+                    add_generation_prompt=True,
+                )
+                for row in batch
+            ]
             inputs = tokenizer(
-                prompt, return_tensors="pt", add_special_tokens=False
+                prompts, return_tensors="pt", padding=True, add_special_tokens=False
             ).to(model.device)
             output = model.generate(
                 **inputs, max_new_tokens=max_new_tokens, do_sample=False
             )
-            # Special tokens stay: the parsers read them (e.g. `<escape>`).
-            text = tokenizer.decode(
-                output[0][inputs["input_ids"].shape[1] :], skip_special_tokens=False
-            )
-            calls, _invalid, _text = parser(text)
-            scores.append(score_calls(calls, expected_calls(reference)))
+            prompt_length = inputs["input_ids"].shape[1]
+            for row, tokens in zip(batch, output):
+                # Special tokens stay: the parsers read them (e.g. `<escape>`).
+                text = tokenizer.decode(
+                    tokens[prompt_length:], skip_special_tokens=False
+                ).replace(tokenizer.pad_token or "", "")
+                calls, _invalid, _text = parser(text)
+                scores.append(score_calls(calls, expected_calls(row["messages"][-1])))
     finally:
         _set_mode(model, inference=False)
+        tokenizer.padding_side = padding_side
     return summarize_calls(scores)
 
 
 class ToolCallEvalCallback(TrainerCallback):
-    """Score the tool calls of `dataset` every `every` steps, and at the last step.
+    """Score the tool calls of some datasets at every evaluation of `trainer`.
 
-    Generation is slow: keep `dataset` small and `every` large.
+    `datasets` maps a name to the rows to score (e.g. `{"val": val, "train": subset}`).
+    The metrics are logged as `eval_{name}_{metric}`, in one `trainer.log` call, and
+    `scores` keeps the last ones as `{name}_{metric}` (name, lenient and strict
+    accuracy of every dataset).
     """
 
     def __init__(
         self,
-        tokenizer,
-        dataset,
-        prefix: str = "eval",
-        every: int = 25,
+        trainer,
+        datasets: dict[str, Any],
         parser: Callable | str = "functiongemma",
         max_new_tokens: int = 256,
     ):
-        self.tokenizer = tokenizer
-        self.dataset = dataset
-        self.prefix = prefix
-        self.every = every
+        self.trainer = trainer
+        self.tokenizer = getattr(trainer, "processing_class", None) or trainer.tokenizer
+        self.datasets = datasets
         self.parser = parser
         self.max_new_tokens = max_new_tokens
+        self.scores: dict[str, float] = {}  # the last evaluation
 
-    def on_step_end(self, args, state, control, model=None, **kwargs):
-        if state.global_step % self.every and state.global_step != state.max_steps:
-            return
-        metrics = evaluate_tool_calls(
-            model, self.tokenizer, self.dataset, self.parser, self.max_new_tokens
+    def on_evaluate(self, args, state, control, model=None, **kwargs):
+        start = time.perf_counter()
+        scores = {}
+        for name, dataset in self.datasets.items():
+            accuracies = evaluate_tool_calls(
+                model,
+                self.tokenizer,
+                dataset,
+                self.parser,
+                self.max_new_tokens,
+                args.per_device_eval_batch_size,
+            )
+            scores.update(
+                {
+                    f"{name}_{metric}": round(value, 2)
+                    for metric, value in accuracies.items()
+                    if value is not None
+                }
+            )
+        self.scores = scores
+        rows = sum(len(dataset) for dataset in self.datasets.values())
+        print(
+            f"Tool-call metrics at step {state.global_step}: {rows} rows generated "
+            f"in {time.perf_counter() - start:.0f}s"
         )
-        metrics: dict[str, Any] = {
-            f"{self.prefix}_{name}": None if value is None else round(value, 2)
-            for name, value in metrics.items()
-        }
-        state.log_history.append({"step": state.global_step, **metrics})
-        print(f"step {state.global_step}:", metrics)
+        self.trainer.log({f"eval_{key}": value for key, value in scores.items()})
