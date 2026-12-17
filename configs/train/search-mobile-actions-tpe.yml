@@ -18,7 +18,7 @@ direction: maximize
 
 fixed:               # settings of the training config, as dotted paths
   training.max_steps: 300
-  evaluation.evals: 3
+  evaluation.num_evals: 3
 
 space:
   training.learning_rate: {low: 5.0e-5, high: 5.0e-4, log: true}

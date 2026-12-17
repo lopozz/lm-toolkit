@@ -67,19 +67,19 @@ class TrainingConfig(Section):
 
 
 class EvaluationConfig(Section):
-    val_size: int = Field(
+    eval_size: int = Field(
         400,
         ge=0,
         description="Validation rows: the first ones of the train rows, when the "
         "dataset has no validation split of its own.",
     )
-    evals: int = Field(
+    num_evals: int = Field(
         3,
         ge=1,
         description="Evaluations per run, evenly spaced, the last at the last step. "
         "A dataset with generation metrics generates the validation rows each time.",
     )
-    train_eval_rows: int = Field(
+    train_eval_size: int = Field(
         50,
         ge=0,
         description="Train rows scored with the dataset's metrics, to see overfitting. "

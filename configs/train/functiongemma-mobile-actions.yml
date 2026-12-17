@@ -29,8 +29,8 @@ lora:
 
 training:
   learning_rate: 2.0e-4
-  epochs: 1
-  max_steps: null
+  # epochs: 1
+  max_steps: 100
   batch_size: 4         # per device; effective batch = batch_size x accumulation
   gradient_accumulation_steps: 4
   warmup_ratio: 0.05
@@ -40,9 +40,9 @@ training:
   logging_steps: 5
 
 evaluation:
-  val_size: 400         # the first N train rows are the validation ones
-  evals: 3
-  train_eval_rows: 50   # training rows scored with the evaluation metrics
+  eval_size: 400         # the first N train rows are the validation ones
+  num_evals: 4
+  train_eval_size: 50   # training rows scored with the evaluation metrics
 
 tracking:
   report_to: trackio    # none to disable

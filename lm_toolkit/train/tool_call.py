@@ -71,6 +71,11 @@ def evaluate_tool_calls(
     rows = list(dataset)
     padding_side = tokenizer.padding_side
     tokenizer.padding_side = "left"
+    # The model's generation config carries a `max_length` (32768 for Gemma): next to
+    # `max_new_tokens` it only makes transformers warn at every `generate` call.
+    generation_config = model.generation_config
+    max_length = generation_config.max_length
+    generation_config.max_length = None
     _set_mode(model, inference=True)
     try:
         scores = []
@@ -100,6 +105,7 @@ def evaluate_tool_calls(
                 calls, _invalid, _text = parser(text)
                 scores.append(score_calls(calls, expected_calls(row["messages"][-1])))
     finally:
+        generation_config.max_length = max_length
         _set_mode(model, inference=False)
         tokenizer.padding_side = padding_side
     return summarize_calls(scores)
@@ -109,9 +115,12 @@ class ToolCallEvalCallback(TrainerCallback):
     """Score the tool calls of some datasets at every evaluation of `trainer`.
 
     `datasets` maps a name to the rows to score (e.g. `{"val": val, "train": subset}`).
-    The metrics are logged as `eval_{name}_{metric}`, in one `trainer.log` call, and
-    `scores` keeps the last ones as `{name}_{metric}` (name, lenient and strict
-    accuracy of every dataset).
+    The metrics are logged as `eval_{name}_{metric}` (name, lenient and strict
+    accuracy of every dataset), in the same `trainer.log` call as the evaluation loss,
+    so a tracker shows them at the same step. The trainer logs the loss before it
+    runs the `on_evaluate` callbacks, so while the training runs this callback wraps
+    `trainer.log`: when the logs hold `eval_loss` it generates and scores first.
+    `scores` keeps the last ones as `{name}_{metric}`.
     """
 
     def __init__(
@@ -128,17 +137,17 @@ class ToolCallEvalCallback(TrainerCallback):
         self.max_new_tokens = max_new_tokens
         self.scores: dict[str, float] = {}  # the last evaluation
 
-    def on_evaluate(self, args, state, control, model=None, **kwargs):
+    def score(self) -> dict[str, float]:
         start = time.perf_counter()
         scores = {}
         for name, dataset in self.datasets.items():
             accuracies = evaluate_tool_calls(
-                model,
+                self.trainer.model,
                 self.tokenizer,
                 dataset,
                 self.parser,
                 self.max_new_tokens,
-                args.per_device_eval_batch_size,
+                self.trainer.args.per_device_eval_batch_size,
             )
             scores.update(
                 {
@@ -150,7 +159,28 @@ class ToolCallEvalCallback(TrainerCallback):
         self.scores = scores
         rows = sum(len(dataset) for dataset in self.datasets.values())
         print(
-            f"Tool-call metrics at step {state.global_step}: {rows} rows generated "
-            f"in {time.perf_counter() - start:.0f}s"
+            f"Tool-call metrics at step {self.trainer.state.global_step}: {rows} rows "
+            f"generated in {time.perf_counter() - start:.0f}s"
         )
-        self.trainer.log({f"eval_{key}": value for key, value in scores.items()})
+        return scores
+
+    def on_train_begin(self, args, state, control, **kwargs):
+        trainer = self.trainer
+        log = trainer.log
+
+        def log_with_scores(logs, *log_args, **log_kwargs):
+            if "eval_loss" in logs:
+                scores = self.score()
+                logs = {
+                    **logs,
+                    **{f"eval_{key}": value for key, value in scores.items()},
+                }
+            return log(logs, *log_args, **log_kwargs)
+
+        trainer.log = log_with_scores
+        self._log = log
+
+    def on_train_end(self, args, state, control, **kwargs):
+        if hasattr(self, "_log"):
+            self.trainer.log = self._log
+            del self._log

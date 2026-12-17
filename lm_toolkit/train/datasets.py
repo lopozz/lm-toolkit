@@ -22,13 +22,13 @@ from datasets import Dataset, load_dataset
 class AbsTrainDataset(ABC):
     name: ClassVar[str]
 
-    def __init__(self, val_size: int = 400):
-        self.val_size = val_size
+    def __init__(self, eval_size: int = 400):
+        self.eval_size = eval_size
 
     def hold_out(self, rows: Dataset) -> tuple[Dataset, Dataset]:
-        """(train, validation): the first `val_size` rows are the validation ones and
+        """(train, validation): the first `eval_size` rows are the validation ones and
         the rest train. No shuffling, so the split depends only on the row order."""
-        n = min(self.val_size, len(rows))
+        n = min(self.eval_size, len(rows))
         return rows.select(range(n, len(rows))), rows.select(range(n))
 
     @abstractmethod
@@ -40,10 +40,12 @@ class AbsTrainDataset(ABC):
         metric callbacks need them."""
         return chat_template_text(dataset, tokenizer)
 
-    def callbacks(self, trainer, train: Dataset, val: Dataset, rows: int) -> list[Any]:
+    def callbacks(
+        self, trainer, train: Dataset, val: Dataset, train_eval_size: int
+    ) -> list[Any]:
         """Metric callbacks to add to the trainer. Each one logs `eval_{name}_{metric}`
         through the trainer at every evaluation, and keeps its last values in
-        `.scores` as `{name}_{metric}`. `rows` bounds the rows of `train` to score.
+        `.scores` as `{name}_{metric}`. `train_eval_size` bounds the rows of `train` to score.
         No callbacks by default: only the validation loss is reported."""
         return []
 
@@ -76,7 +78,7 @@ class HFChatDataset(AbsTrainDataset):
 
     `path`, `config` and `revision` select it on the Hub (or a local path). Rows come
     from `split`; the validation rows are `val_split` if the dataset has one, else
-    the first `val_size` rows of `split`. Chats are in `messages_column` (OpenAI
+    the first `eval_size` rows of `split`. Chats are in `messages_column` (OpenAI
     format, with `tools_column` when present) and get the model's chat template; with
     `text_column` that column is used as the text as it is.
     """

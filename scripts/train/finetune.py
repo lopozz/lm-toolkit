@@ -4,9 +4,8 @@ Fine-tune a causal LM with LoRA (Unsloth) on a dataset of the repo: one run.
 This is the unit the hyperparameter search (scripts/train/search_hyperparameters.py)
 launches once per trial.
 
-A run is described by its config only (configs/train/, see lm_toolkit/train/config.py
-for every setting and its default): the model, the dataset, and the settings of LoRA,
-the training, the evaluation and the tracking. The defaults follow Unsloth's LoRA
+A run is described by its config only (see lm_toolkit/train/config.py for every 
+setting and its default). The defaults follow Unsloth's LoRA
 guide: effective batch size 16 (4 x 4), weight decay 0.01, warmup 5% of the steps,
 `lora_alpha` = `r` x `lora_alpha_ratio`, LoRA on all linear layers. To try a variation
 copy the config and change it.
@@ -59,13 +58,13 @@ def parse_args() -> argparse.Namespace:
 
 def plan_steps(config: TrainConfig, rows: int) -> tuple[int, int]:
     """(max_steps, eval_steps): the steps of the run, rounded up so that the last
-    step is an evaluation too (the final metrics come from inside the training)."""
+    step is an evaluation too."""
     training = config.training
     per_step = training.batch_size * training.gradient_accumulation_steps
     steps = training.max_steps or math.ceil(
         training.epochs * math.ceil(rows / per_step)
     )
-    eval_steps = max(1, math.ceil(steps / config.evaluation.evals))
+    eval_steps = max(1, math.ceil(steps / config.evaluation.num_evals))
     return math.ceil(steps / eval_steps) * eval_steps, eval_steps
 
 
@@ -74,7 +73,7 @@ def main() -> None:
     config = TrainConfig.from_yaml(parse_args().config_path)
     run_name = config.tracking.run_name  # None: the tracker names the run
     dataset = TRAIN_DATASETS[config.dataset.name](
-        val_size=config.evaluation.val_size, **config.dataset.params
+        eval_size=config.evaluation.eval_size, **config.dataset.params
     )
 
     model, tokenizer = FastLanguageModel.from_pretrained(
@@ -162,7 +161,7 @@ def main() -> None:
     print(f"Ready to train after {time.perf_counter() - started:.0f}s")
 
     callbacks = dataset.callbacks(
-        trainer, train, val, config.evaluation.train_eval_rows
+        trainer, train, val, config.evaluation.train_eval_size
     )
     for callback in callbacks:
         trainer.add_callback(callback)
