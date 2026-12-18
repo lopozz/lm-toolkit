@@ -35,6 +35,8 @@ training:
   eval_steps: 0.1   # below 1: a ratio of the steps of the run, here 10 evaluations
 
   # Checkpoint selection and storage
+  # One folder per run, named by the start time: runs never mix their checkpoints.
+  output_dir: outputs/trainer_output/${now:%Y-%m-%d_%H-%M-%S}
   # The adapter: a checkpoint is saved only when the metric improves; the best is kept
   # (its path is `best_model_checkpoint` in trainer_state.json). `no`: nothing is saved.
   save_strategy: best

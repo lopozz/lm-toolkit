@@ -12,9 +12,9 @@ that class. The values to start from are in Unsloth's LoRA guide (effective batc
 use a Hydra defaults list or pass overrides such as `training.learning_rate=1e-4`.
 
 The run writes to `training.output_dir`: `config.yaml` (this run's config, written before
-the training starts), the checkpoints the trainer saves (`training.save_strategy`; the
-adapter is in them) and, at the end, `trainer_state.json` (every evaluation, and the
-path of the best checkpoint).
+the training starts) and the checkpoints the trainer saves (`training.save_strategy`):
+the adapter and `trainer_state.json` (the evaluations up to it, and its metric) are in
+the best one. Without checkpoints, `trainer_state.json` is written to the output folder.
 
 Examples
 --------
@@ -149,7 +149,11 @@ def main() -> None:
     )
 
     trainer.train()
-    trainer.save_state()
+
+    # With checkpoints, the adapter and `trainer_state.json` are in the best one. Without
+    # them (the searches) the history of the evaluations goes to the output folder.
+    if training.save_strategy.value == "no":
+        trainer.save_state()
 
 
 if __name__ == "__main__":
