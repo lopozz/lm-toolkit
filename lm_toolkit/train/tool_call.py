@@ -20,7 +20,8 @@ The metrics are logged with `trainer.log`, so every reporting backend of the tra
 (Trackio, W&B, TensorBoard, ...) gets them next to the loss. The keys follow the
 trainer's convention for several eval datasets, `eval_{name}_{metric}`, e.g.
 `eval_test_strict_accuracy` (Trackio shows it as `eval/test_strict_accuracy`) for a
-dataset named `test`, with
+dataset named `test`. The validation dataset (`val`) omits the dataset name,
+giving `eval_strict_accuracy`. We report
 the metrics `name_accuracy`, `lenient_accuracy` and `strict_accuracy` in %, as in
 the benchmark summaries.
 
@@ -115,11 +116,15 @@ class ToolCallEvalCallback(TrainerCallback):
     """Score the tool calls of some datasets at every evaluation of `trainer`.
 
     `datasets` maps a name to the rows to score (e.g. `{"val": val, "train": subset}`).
-    The metrics are logged as `eval_{name}_{metric}` (name, lenient and strict
+    The metrics are logged as `eval_{metric}` for `val`, otherwise
+    `eval_{name}_{metric}` (name, lenient and strict
     accuracy of every dataset), in the same `trainer.log` call as the evaluation loss,
     so a tracker shows them at the same step. The trainer logs the loss before it
     runs the `on_evaluate` callbacks, so while the training runs this callback wraps
     `trainer.log`: when the logs hold `eval_loss` it generates and scores first.
+    The scores are added to the logged dict itself: `Trainer.evaluate` returns that
+    same dict, so they are also in the metrics the trainer reads to choose the best
+    checkpoint (`metric_for_best_model="eval_strict_accuracy"`).
     `scores` keeps the last ones as `{name}_{metric}`.
     """
 
@@ -170,11 +175,13 @@ class ToolCallEvalCallback(TrainerCallback):
 
         def log_with_scores(logs, *log_args, **log_kwargs):
             if "eval_loss" in logs:
-                scores = self.score()
-                logs = {
-                    **logs,
-                    **{f"eval_{key}": value for key, value in scores.items()},
-                }
+                # In place, on purpose: see the class docstring.
+                logs.update(
+                    {
+                        f"eval_{key.removeprefix('val_')}": value
+                        for key, value in self.score().items()
+                    }
+                )
             return log(logs, *log_args, **log_kwargs)
 
         trainer.log = log_with_scores

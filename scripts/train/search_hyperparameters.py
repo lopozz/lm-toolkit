@@ -4,19 +4,19 @@ Hyperparameter search over the settings of a training config, with Optuna.
 Every trial is one run of a training script (`script`) in its own process, logged 
 to Trackio as a run of `project`.
 Optuna only chooses the settings of the next trial and keeps the score of each. 
-The training script takes `--config-path`, and at the end writes `result.json` 
-with a `metrics` dict to `<tracking.output_dir>/<tracking.run_name>/`:
+The training script takes `--config-path`, and at the end writes `trainer_state.json`
+(the transformers trainer's, with the metrics of every evaluation) to `<training.output_dir>/`:
 
     study: my-study                  # Optuna study, also the prefix of the run names (<study>-t000, ...)
     project: my-project              # Trackio project of the runs (default: the study)
     script: scripts/train/unsloth_lora_finetune.py   # the training script of a trial
-    train_config: configs/train/functiongemma-mobile-actions.yml
+    train_config: configs/train/functiongemma-mobile-actions.yaml
     sampler: tpe                     # tpe | random | grid
     n_trials: 20                     # trials of each call; grid: default is the whole grid
     timeout: 3600                    # seconds after which no new trial starts (optional)
     seed: 3407                       # of the sampler
     output_dir: outputs/optuna       # study database, trials and runs: <output_dir>/<study>/
-    objective: val_strict_accuracy   # a key of `metrics` in the result (below)
+    objective: eval_strict_accuracy   # a metric of the last evaluation (below)
     direction: maximize
     fixed:                           # settings of every trial
       training.max_steps: 300
@@ -27,12 +27,12 @@ with a `metrics` dict to `<tracking.output_dir>/<tracking.run_name>/`:
 A range is `low`/`high` (`log: true` to sample the exponent; `type: int` for
 integers). `grid` needs `values` for every parameter, and tries every combination
 once. Every trial gets its own training config, written to
-`<output-dir>/<study>/trial-NNN.yml`: the base config with `fixed` and the sampled
+`<output-dir>/<study>/trial-NNN.yaml`: the base config with `fixed` and the sampled
 values applied (a wrong path or value fails at the start, before any trial runs). The
-metrics a trial can be scored on are the keys of `metrics` in the result of the
-training script: for the repo's one, `eval_loss`, plus those of the dataset
-(`val_strict_accuracy`, `val_lenient_accuracy`, `val_name_accuracy`, and `train_*` for
-the training rows of the `mobile-actions` dataset).
+metrics a trial can be scored on are the keys of its last evaluation in `log_history`:
+`eval_loss`, plus those of the dataset (`eval_strict_accuracy`,
+`eval_lenient_accuracy`, `eval_name_accuracy`, and `eval_train_*` for the
+training rows of the `mobile-actions` dataset).
 
 The study lives in a SQLite file, so a stopped search resumes with the same command
 (trials already done count) and several workers can share it. The runs are in Trackio:
@@ -42,11 +42,11 @@ Examples
 --------
 Search the learning rate and the LoRA rank with TPE (a smarter sampler than a grid):
     uv run python scripts/train/search_hyperparameters.py \
-        --config-path configs/train/search-mobile-actions-tpe.yml
+        --config-path configs/train/search-mobile-actions-tpe.yaml
 
 The first coarse grid, all 9 combinations:
     uv run python scripts/train/search_hyperparameters.py \
-        --config-path configs/train/search-mobile-actions-grid.yml
+        --config-path configs/train/search-mobile-actions-grid.yaml
 
 More trials for a study that already ran: run the same command again, it adds
 `n_trials` more (a grid stops by itself when every combination is done).
@@ -56,7 +56,6 @@ import argparse
 import json
 import subprocess
 import sys
-import yaml
 
 import optuna
 
@@ -65,7 +64,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from lm_toolkit.train.config import TrainConfig
+from lm_toolkit.train.config import TrainConfig, compose_config
 
 MINIMIZED = ("eval_loss",)
 
@@ -133,8 +132,9 @@ def parse_args() -> argparse.Namespace:
         "--config-path",
         type=Path,
         required=True,
-        help="Search config YAML (configs/train/search-*.yml).",
+        help="Search config YAML (configs/train/search-*.yaml).",
     )
+    parser.add_argument("overrides", nargs="*", help="Hydra overrides: key=value")
     return parser.parse_args()
 
 
@@ -158,8 +158,9 @@ def make_sampler(name: str, space: dict[str, ParamSpace], seed: int):
 
 def main() -> None:
     args = parse_args()
-    with args.config_path.open("r", encoding="utf-8") as f:
-        search = SearchConfig.model_validate(yaml.safe_load(f))
+    search = SearchConfig.model_validate(
+        compose_config(args.config_path, args.overrides)
+    )
     base = TrainConfig.from_yaml(search.train_config)
 
     # A wrong path or value in `fixed` or `space` fails here, before any trial runs.
@@ -188,20 +189,20 @@ def main() -> None:
 
     def objective(trial: optuna.Trial) -> float:
         params = {key: suggest(trial, key, spec) for key, spec in search.space.items()}
-        # The settings of the trial are in the run's config (Trackio) and in trial-NNN.yml.
+        # The settings of the trial are in the run's config (Trackio) and in trial-NNN.yaml.
         run_name = f"{search.study}-t{trial.number:03d}"
         runs_dir = out_dir / "runs"
-        result_path = runs_dir / run_name / "result.json"
+        result_path = runs_dir / run_name / "trainer_state.json"
         result_path.unlink(missing_ok=True)
 
-        config_path = out_dir / f"trial-{trial.number:03d}.yml"
+        config_path = out_dir / f"trial-{trial.number:03d}.yaml"
         base.with_overrides(
             {
                 **search.fixed,
                 **params,
-                "tracking.project": search.project,
-                "tracking.run_name": run_name,
-                "tracking.output_dir": str(runs_dir),
+                "training.project": search.project,
+                "training.run_name": run_name,
+                "training.output_dir": str(runs_dir / run_name),
             }
         ).to_yaml(config_path)
 
@@ -223,11 +224,12 @@ def main() -> None:
             raise
 
         try:
-            metrics = json.loads(result_path.read_text())["metrics"]
+            history = json.loads(result_path.read_text())["log_history"]
+            metrics = [entry for entry in history if "eval_loss" in entry][-1]
             score = metrics[search.objective]
             if not isinstance(score, (int, float)):
                 raise TypeError(f"{search.objective} = {score!r}")
-        except (OSError, ValueError, KeyError, TypeError) as error:
+        except (OSError, ValueError, KeyError, IndexError, TypeError) as error:
             message = (
                 f"no usable `{search.objective}` in {result_path} "
                 f"({type(error).__name__}: {error})"
@@ -237,7 +239,8 @@ def main() -> None:
 
         trial.set_user_attr("run_name", run_name)
         for key, value in metrics.items():
-            trial.set_user_attr(key, value)
+            if isinstance(value, (int, float)):
+                trial.set_user_attr(key, value)
         print(f"[trial {trial.number}] {search.objective} = {score:.4g}", flush=True)
         return score
 

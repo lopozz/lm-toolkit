@@ -1,0 +1,20 @@
+defaults:
+  - search-base
+  - _self_
+
+study: mobile-actions-tpe
+sampler: tpe
+n_trials: 30   # the first 10 are random: TPE needs more to be guided
+
+fixed:
+  training.per_device_train_batch_size: 16
+  lora.lora_dropout: 0.0
+
+space:
+  training.learning_rate: {low: 1.0e-4, high: 8.0e-4, log: true}
+  training.gradient_accumulation_steps: {values: [1, 4, 8]}   # effective batch 16, 64, 128
+  lora.r: {values: [64, 128]}
+  lora.lora_alpha_ratio: {values: [1, 2]}
+  training.weight_decay: {low: 0.01, high: 0.1, log: true}
+  training.warmup_steps: {low: 0.05, high: 0.1}
+  training.lr_scheduler_type: {values: [linear, cosine]}

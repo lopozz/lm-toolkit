@@ -39,13 +39,22 @@ class MobileActionsTrain(AbsTrainDataset):
         return self.hold_out(pool)
 
     def callbacks(
-        self, trainer, train: Dataset, val: Dataset, train_eval_size: int
+        self,
+        trainer,
+        train: Dataset,
+        val: Dataset,
+        eval_size: int,
+        train_eval_size: int,
     ) -> list[Any]:
         from lm_toolkit.train.tool_call import ToolCallEvalCallback
 
-        datasets = {"val": val}
-        if train_eval_size:
+        datasets = {}
+        if eval_size and len(val):
+            datasets["val"] = val.select(range(min(eval_size, len(val))))
+        if train_eval_size and len(train):
             datasets["train"] = train.select(range(min(train_eval_size, len(train))))
+        if not datasets:
+            return []
         return [
             ToolCallEvalCallback(
                 trainer,

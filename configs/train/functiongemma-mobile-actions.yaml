@@ -1,0 +1,56 @@
+model: unsloth/functiongemma-270m-it
+max_seq_length: 4096
+load_in_4bit: false   # true for QLoRA (4-bit weights, about a quarter of the memory)
+
+train_on_responses_only: true
+
+dataset:
+  name: mobile-actions   # lm_toolkit.train.TRAIN_DATASETS  
+  tool_call_parser: functiongemma  # lm_toolkit/tasks/tool_call/parsers.py
+
+lora:
+  r: 64
+  lora_alpha_ratio: 1
+  lora_dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+training:
+  # Training duration and batch size
+  num_train_epochs: 2
+  per_device_train_batch_size: 16   # effective batch = this x gradient_accumulation_steps
+  gradient_accumulation_steps: 1
+
+  # Optimizer and learning-rate schedule
+  optim: adamw_8bit
+  learning_rate: 1.8e-4
+  warmup_steps: 0.091   # below 1: a ratio of the steps
+  weight_decay: 0.032
+  lr_scheduler_type: linear
+
+  # Reproducibility
+  seed: 3407
+
+  # Validation frequency
+  eval_strategy: steps
+  eval_steps: 0.1   # below 1: a ratio of the steps of the run, here 10 evaluations
+
+  # Checkpoint selection and storage
+  # The adapter: a checkpoint is saved only when the metric improves; the best is kept
+  # (its path is `best_model_checkpoint` in trainer_state.json). `no`: nothing is saved.
+  save_strategy: best
+  metric_for_best_model: eval_strict_accuracy
+  save_total_limit: 2
+  save_only_model: true   # no optimizer state: smaller, but the run can't be resumed
+
+  # Logging and experiment tracking
+  logging_steps: 5
+  report_to: trackio    # none to disable
+  project: functiongemma-mobile-actions
+  # run_name: ...   # unset, Trackio names the run
+  # trackio_space_id: your-user/functiongemma-trackio   # to share runs across machines
+  # hub_private_repo: true   # keep that Space private
+
+evaluation:
+  # Rows used for generation metrics; 0 skips scoring that split.
+  eval_size: 400
+  train_eval_size: 50

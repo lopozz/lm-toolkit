@@ -1,24 +1,29 @@
-"""The config of a fine-tuning run (configs/train/*.yml), read by scripts/train/unsloth_lora_finetune.py.
+"""The config of a fine-tuning run (configs/train/*.yaml), read by scripts/train/unsloth_lora_finetune.py.
 
 One YAML file describes a whole run: the model, the dataset and the settings of LoRA,
-the training, the evaluation and the tracking. The defaults live here, on the fields,
+the training and the evaluation. The defaults live here, on the fields,
 so a config only lists what it changes. An unknown key, a wrong type or an out-of-range
-value is an error that names the key, before anything is loaded. The `training` fields
-have the names of trl.SFTConfig.
+value is an error that names the key, before anything is loaded. `training` is a
+trl.SFTConfig: its keys are the arguments of that class (so `eval_steps: 0.1` is an
+evaluation every 10% of the run); that includes the tracking (`report_to`,
+`project`, `run_name`, `output_dir`, ...).
 
-    config = TrainConfig.from_yaml("configs/train/functiongemma-mobile-actions.yml")
+    config = TrainConfig.from_yaml("configs/train/functiongemma-mobile-actions.yaml")
     config.training.learning_rate
 
     # A variation of it (what the hyperparameter search does for every trial):
     trial = config.with_overrides({"training.learning_rate": 1e-4, "lora.r": 32})
-    trial.to_yaml("outputs/trial.yml")
+    trial.to_yaml("outputs/trial.yaml")
 """
 
 from pathlib import Path
 from typing import Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from hydra import compose, initialize_config_dir
+from omegaconf import OmegaConf
+from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from trl import SFTConfig
 
 LINEAR_LAYERS = [
     "q_proj",
@@ -29,6 +34,23 @@ LINEAR_LAYERS = [
     "up_proj",
     "down_proj",
 ]
+
+
+def compose_config(
+    path: str | Path, overrides: list[str] | None = None
+) -> dict[str, Any]:
+    """Compose a training/search YAML, resolving defaults and interpolations.
+
+    Use a local Hydra context so searches can load several configs without
+    changing the working directory or taking over logging and run directories.
+    """
+    path = Path(path).resolve()
+    with initialize_config_dir(version_base="1.3", config_dir=str(path.parent)):
+        config = compose(config_name=path.name, overrides=overrides or [])
+        data = OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
+    if not isinstance(data, dict):
+        raise ValueError(f"expected a configuration mapping in {path}")
+    return data
 
 
 class Section(BaseModel):
@@ -48,44 +70,12 @@ class LoraConfig(Section):
     )
 
 
-class TrainingConfig(Section):
-    """Fields named like the arguments of trl.SFTConfig that the script fills from them
-    (`optim`, `save_strategy` and the evaluation schedule are set by the script)."""
-
-    learning_rate: float = Field(2e-4, gt=0)
-    num_train_epochs: float = Field(
-        1.0, gt=0, description="Passes over the train rows (ignored with max_steps)."
-    )
-    max_steps: int | None = Field(
-        None,
-        ge=1,
-        description="Optimizer steps. Rounded up to a multiple of the evaluation interval.",
-    )
-    per_device_train_batch_size: int = Field(4, ge=1)
-    gradient_accumulation_steps: int = Field(4, ge=1)
-    warmup_steps: float = Field(
-        0.05,
-        ge=0,
-        description="Below 1: a ratio of the steps of the run; from 1: a number of steps.",
-    )
-    weight_decay: float = Field(0.01, ge=0)
-    lr_scheduler_type: str = "linear"
-    seed: int = 3407
-    logging_steps: int = Field(5, ge=1)
-
-
 class EvaluationConfig(Section):
     eval_size: int = Field(
         400,
         ge=0,
-        description="Validation rows: the first ones of the train rows, when the "
-        "dataset has no validation split of its own.",
-    )
-    num_evals: int = Field(
-        3,
-        ge=1,
-        description="Evaluations per run, evenly spaced, the last at the last step. "
-        "A dataset with generation metrics generates the validation rows each time.",
+        description="Validation rows scored with the dataset's generation metrics. "
+        "0 skips them; validation loss still uses the dataset's validation split.",
     )
     train_eval_size: int = Field(
         50,
@@ -93,26 +83,6 @@ class EvaluationConfig(Section):
         description="Train rows scored with the dataset's metrics, to see overfitting. "
         "0 skips them.",
     )
-    generate_metrics: bool = Field(
-        True,
-        description="Score the dataset's own metrics (for Mobile Actions: generate the "
-        "calls and score them) at every evaluation. False: only the evaluation loss, "
-        "which is much faster; a search on `eval_loss` doesn't need the rest.",
-    )
-
-
-class TrackingConfig(Section):
-    report_to: str = Field("trackio", description="`none` to disable.")
-    project: str = "finetune"
-    run_name: str | None = Field(
-        None, description="Name of the run; unset, the tracker picks one."
-    )
-    trackio_space_id: str | None = Field(
-        None,
-        description="Hugging Face Space (user/name) shared by every machine that logs "
-        "to the same project. Needs a Hugging Face login. The Space is private.",
-    )
-    output_dir: Path = Path("outputs/finetune")
 
 
 class DatasetConfig(BaseModel):
@@ -156,17 +126,41 @@ class TrainConfig(Section):
     response_part: str | None = None
 
     lora: LoraConfig = Field(default_factory=LoraConfig)
-    training: TrainingConfig = Field(default_factory=TrainingConfig)
+    training: SFTConfig = Field(default_factory=SFTConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
-    tracking: TrackingConfig = Field(default_factory=TrackingConfig)
+
+    @field_validator("training", mode="before")
+    @classmethod
+    def sft_config(cls, value: Any) -> Any:
+        # Built by SFTConfig's own constructor, which is the one Unsloth patches
+        # (its defaults for bf16, packing, ...). pydantic would build it from the
+        # dataclass fields, with other defaults, and ignore a misspelled key.
+        if not isinstance(value, dict):
+            return value
+        try:
+            return SFTConfig(**value)
+        except TypeError as error:  # an unknown key
+            raise ValueError(f"not an argument of trl.SFTConfig: {error}") from error
 
     @classmethod
-    def from_yaml(cls, path: str | Path) -> "TrainConfig":
-        with Path(path).open("r", encoding="utf-8") as f:
-            return cls.model_validate(yaml.safe_load(f) or {})
+    def from_yaml(
+        cls, path: str | Path, overrides: list[str] | None = None
+    ) -> "TrainConfig":
+        return cls.model_validate(compose_config(path, overrides))
 
     def to_dict(self) -> dict[str, Any]:
-        return self.model_dump(mode="json")
+        """Everything, except `training`: only its arguments that differ from a default
+        SFTConfig (it has over a hundred, several set by the machine, e.g. `bf16`)."""
+        data = self.model_dump(mode="json", exclude={"training"})
+        dump = TypeAdapter(SFTConfig).dump_python
+        options = dict(mode="json", warnings=False)
+        default = dump(SFTConfig(), **options)
+        data["training"] = {
+            key: value
+            for key, value in dump(self.training, **options).items()
+            if value != default[key]
+        }
+        return data
 
     def to_yaml(self, path: str | Path) -> None:
         path = Path(path)

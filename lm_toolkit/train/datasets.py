@@ -22,13 +22,13 @@ from datasets import Dataset, load_dataset
 class AbsTrainDataset(ABC):
     name: ClassVar[str]
 
-    def __init__(self, eval_size: int = 400):
-        self.eval_size = eval_size
+    def __init__(self, validation_size: int = 400):
+        self.validation_size = validation_size
 
     def hold_out(self, rows: Dataset) -> tuple[Dataset, Dataset]:
-        """(train, validation): the first `eval_size` rows are the validation ones and
+        """(train, validation): the first `validation_size` rows are the validation ones and
         the rest train. No shuffling, so the split depends only on the row order."""
-        n = min(self.eval_size, len(rows))
+        n = min(self.validation_size, len(rows))
         return rows.select(range(n, len(rows))), rows.select(range(n))
 
     @abstractmethod
@@ -41,11 +41,18 @@ class AbsTrainDataset(ABC):
         return chat_template_text(dataset, tokenizer)
 
     def callbacks(
-        self, trainer, train: Dataset, val: Dataset, train_eval_size: int
+        self,
+        trainer,
+        train: Dataset,
+        val: Dataset,
+        eval_size: int,
+        train_eval_size: int,
     ) -> list[Any]:
         """Metric callbacks to add to the trainer. Each one logs `eval_{name}_{metric}`
         through the trainer at every evaluation, and keeps its last values in
-        `.scores` as `{name}_{metric}`. `train_eval_size` bounds the rows of `train` to score.
+        `.scores` as `{name}_{metric}`. Validation logs omit the `val` name.
+        `eval_size` and `train_eval_size` bound generation scoring on each split;
+        zero skips that split without changing the rows used for validation loss.
         No callbacks by default: only the validation loss is reported."""
         return []
 
@@ -78,7 +85,7 @@ class HFChatDataset(AbsTrainDataset):
 
     `path`, `config` and `revision` select it on the Hub (or a local path). Rows come
     from `split`; the validation rows are `val_split` if the dataset has one, else
-    the first `eval_size` rows of `split`. Chats are in `messages_column` (OpenAI
+    the first `validation_size` rows of `split` (400 by default). Chats are in `messages_column` (OpenAI
     format, with `tools_column` when present) and get the model's chat template; with
     `text_column` that column is used as the text as it is.
     """

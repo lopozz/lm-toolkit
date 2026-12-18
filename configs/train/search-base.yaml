@@ -1,0 +1,17 @@
+# Shared Mobile Actions search setup.
+project: functiongemma-mobile-actions-search
+script: scripts/train/unsloth_lora_finetune.py
+train_config: configs/train/functiongemma-mobile-actions.yaml
+objective: eval_loss
+direction: minimize
+
+fixed:
+  # Training budget: the same amount of data for every trial.
+  training.max_steps: -1   # disable the step limit
+  training.num_train_epochs: 0.6
+
+  # Evaluate loss only during searches.
+  training.eval_steps: 0.34   # 3 evaluations
+  training.save_strategy: "no"
+  evaluation.eval_size: 0
+  evaluation.train_eval_size: 0
