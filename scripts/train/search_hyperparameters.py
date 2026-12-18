@@ -53,11 +53,14 @@ More trials for a study that already ran: run the same command again, it adds
 """
 
 import argparse
+import copy
 import json
 import subprocess
 import sys
 
 import optuna
+
+from omegaconf import DictConfig, OmegaConf
 
 from pathlib import Path
 from typing import Any, Literal
@@ -138,6 +141,16 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
+def trial_config(base: DictConfig, settings: dict[str, Any]) -> DictConfig:
+    """A copy of the training config `base` with `settings` (dotted paths) applied.
+    It must be a valid `TrainConfig`: a wrong key or value fails here."""
+    config = copy.deepcopy(base)
+    for key, value in settings.items():
+        OmegaConf.update(config, key, value)
+    TrainConfig.model_validate(OmegaConf.to_container(config, resolve=True))
+    return config
+
+
 def suggest(trial: optuna.Trial, name: str, spec: ParamSpace) -> Any:
     if spec.values is not None:
         return trial.suggest_categorical(name, spec.values)
@@ -161,11 +174,12 @@ def main() -> None:
     search = SearchConfig.model_validate(
         compose_config(args.config_path, args.overrides)
     )
-    base = TrainConfig.from_yaml(search.train_config)
+    base = OmegaConf.create(compose_config(search.train_config))
 
     # A wrong path or value in `fixed` or `space` fails here, before any trial runs.
-    base.with_overrides(
-        {**search.fixed, **{key: spec.first() for key, spec in search.space.items()}}
+    trial_config(
+        base,
+        {**search.fixed, **{key: spec.first() for key, spec in search.space.items()}},
     )
 
     # Our own lines report the trials; Optuna's would repeat them (and print a
@@ -196,15 +210,14 @@ def main() -> None:
         result_path.unlink(missing_ok=True)
 
         config_path = out_dir / f"trial-{trial.number:03d}.yaml"
-        base.with_overrides(
-            {
-                **search.fixed,
-                **params,
-                "training.project": search.project,
-                "training.run_name": run_name,
-                "training.output_dir": str(runs_dir / run_name),
-            }
-        ).to_yaml(config_path)
+        settings = {
+            **search.fixed,
+            **params,
+            "training.project": search.project,
+            "training.run_name": run_name,
+            "training.output_dir": str(runs_dir / run_name),
+        }
+        OmegaConf.save(trial_config(base, settings), config_path)
 
         command = [
             sys.executable,

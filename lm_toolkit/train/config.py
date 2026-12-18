@@ -11,18 +11,19 @@ evaluation every 10% of the run); that includes the tracking (`report_to`,
     config = TrainConfig.from_yaml("configs/train/functiongemma_mobile_actions.yaml")
     config.training.learning_rate
 
-    # A variation of it (what the hyperparameter search does for every trial):
-    trial = config.with_overrides({"training.learning_rate": 1e-4, "lora.r": 32})
-    trial.to_yaml("outputs/trial.yaml")
+    # A variation of it, with Hydra overrides:
+    config = TrainConfig.from_yaml(
+        "configs/train/functiongemma_mobile_actions.yaml",
+        ["training.learning_rate=1e-4", "lora.r=32"],
+    )
 """
 
 from pathlib import Path
 from typing import Any
 
-import yaml
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
-from pydantic import BaseModel, ConfigDict, Field, TypeAdapter, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
 from trl import SFTConfig
 
 LINEAR_LAYERS = [
@@ -147,38 +148,3 @@ class TrainConfig(Section):
         cls, path: str | Path, overrides: list[str] | None = None
     ) -> "TrainConfig":
         return cls.model_validate(compose_config(path, overrides))
-
-    def to_dict(self) -> dict[str, Any]:
-        """Everything, except `training`: only its arguments that differ from a default
-        SFTConfig (it has over a hundred, several set by the machine, e.g. `bf16`)."""
-        data = self.model_dump(mode="json", exclude={"training"})
-        dump = TypeAdapter(SFTConfig).dump_python
-        options = dict(mode="json", warnings=False)
-        default = dump(SFTConfig(), **options)
-        data["training"] = {
-            key: value
-            for key, value in dump(self.training, **options).items()
-            if value != default[key]
-        }
-        return data
-
-    def to_yaml(self, path: str | Path) -> None:
-        path = Path(path)
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(
-            yaml.safe_dump(self.to_dict(), sort_keys=False), encoding="utf-8"
-        )
-
-    def with_overrides(self, overrides: dict[str, Any]) -> "TrainConfig":
-        """A validated copy with `overrides` applied: keys are paths separated by dots
-        (`{"training.learning_rate": 1e-4, "dataset.val_split": "test"}`)."""
-        data = self.to_dict()
-        for path, value in overrides.items():
-            *parents, key = path.split(".")
-            node = data
-            for part in parents:
-                node = node.setdefault(part, {})
-                if not isinstance(node, dict):
-                    raise ValueError(f"cannot set {path!r}: {part!r} is not a section")
-            node[key] = value
-        return type(self).model_validate(data)

@@ -40,10 +40,12 @@ import time
 
 from pathlib import Path
 
+import yaml
+
 from trl import SFTTrainer
 
 from lm_toolkit.train import TRAIN_DATASETS
-from lm_toolkit.train.config import TrainConfig
+from lm_toolkit.train.config import TrainConfig, compose_config
 
 
 def parse_args() -> argparse.Namespace:
@@ -63,7 +65,8 @@ def parse_args() -> argparse.Namespace:
 def main() -> None:
     started = time.perf_counter()
     args = parse_args()
-    config = TrainConfig.from_yaml(args.config_path, args.overrides)
+    composed = compose_config(args.config_path, args.overrides)
+    config = TrainConfig.model_validate(composed)
     run_name = config.training.run_name  # None: the tracker names the run
     dataset = TRAIN_DATASETS[config.dataset.name](**config.dataset.params)
 
@@ -140,14 +143,12 @@ def main() -> None:
     for callback in callbacks:
         trainer.add_callback(callback)
 
-    config.to_yaml(
-        Path(training.output_dir) / "config.yaml"
-    )  # what the trainer doesn't record
+    Path(training.output_dir).mkdir(parents=True, exist_ok=True)
+    (Path(training.output_dir) / "config.yaml").write_text(
+        yaml.safe_dump(composed, sort_keys=False)
+    )
 
     trainer.train()
-
-    # The adapter is in the checkpoints the trainer saves (`training.save_strategy`); this
-    # is the history of the whole run: every evaluation, and the best checkpoint.
     trainer.save_state()
 
 
