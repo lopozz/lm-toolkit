@@ -51,8 +51,9 @@ class AbsTrainDataset(ABC):
         """Metric callbacks to add to the trainer. Each one logs `eval_{name}_{metric}`
         through the trainer at every evaluation, and keeps its last values in
         `.scores` as `{name}_{metric}`. Validation logs omit the `val` name.
-        `eval_size` and `train_eval_size` bound generation scoring on each split;
-        zero skips that split without changing the rows used for validation loss.
+        `eval_size` and `train_eval_size` bound generation scoring on each split
+        (-1: the whole split); zero skips that split without changing the rows used
+        for validation loss.
         No callbacks by default: only the validation loss is reported."""
         return []
 

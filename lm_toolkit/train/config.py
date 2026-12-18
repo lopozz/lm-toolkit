@@ -74,15 +74,16 @@ class LoraConfig(Section):
 class EvaluationConfig(Section):
     eval_size: int = Field(
         400,
-        ge=0,
+        ge=-1,
         description="Validation rows scored with the dataset's generation metrics. "
-        "0 skips them; validation loss still uses the dataset's validation split.",
+        "-1: all of them; 0 skips them (validation loss still uses the dataset's "
+        "whole validation split).",
     )
     train_eval_size: int = Field(
         50,
-        ge=0,
+        ge=-1,
         description="Train rows scored with the dataset's metrics, to see overfitting. "
-        "0 skips them.",
+        "-1: all of them; 0 skips them.",
     )
 
 

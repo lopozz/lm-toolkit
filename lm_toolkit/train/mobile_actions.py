@@ -50,9 +50,13 @@ class MobileActionsTrain(AbsTrainDataset):
 
         datasets = {}
         if eval_size and len(val):
-            datasets["val"] = val.select(range(min(eval_size, len(val))))
+            rows = len(val) if eval_size < 0 else min(eval_size, len(val))
+            datasets["val"] = val.select(range(rows))
         if train_eval_size and len(train):
-            datasets["train"] = train.select(range(min(train_eval_size, len(train))))
+            rows = (
+                len(train) if train_eval_size < 0 else min(train_eval_size, len(train))
+            )
+            datasets["train"] = train.select(range(rows))
         if not datasets:
             return []
         return [
