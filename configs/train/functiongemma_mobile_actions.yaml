@@ -52,5 +52,5 @@ training:
 
 evaluation:
   # Rows used for generation metrics; 0 skips scoring that split.
-  eval_size: 400
+  eval_size: -1
   train_eval_size: 50
