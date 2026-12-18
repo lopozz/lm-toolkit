@@ -26,7 +26,7 @@ Each episode must follow this structure:
 Rules:
 
 * Use the character description provided by the user.
-* write in a discorsive way"""
+* write in a discorsive way""",
     }
 ]
 
@@ -38,7 +38,7 @@ messages = [
 
 Rules:
 
-* Use the character description provided by the user."""
+* Use the character description provided by the user.""",
     }
 ]
 
@@ -49,7 +49,7 @@ messages = [
 
 Rules:
 
-* Use the character description provided by the user."""
+* Use the character description provided by the user.""",
     }
 ]
 
@@ -62,10 +62,12 @@ while True:
     if not user_text:
         continue
 
-    messages.append({
-        "role": "user",
-        "content": user_text,
-    })
+    messages.append(
+        {
+            "role": "user",
+            "content": user_text,
+        }
+    )
 
     print("\nModello: ", end="", flush=True)
 
@@ -80,7 +82,9 @@ while True:
 
     print()
 
-    messages.append({
-        "role": "assistant",
-        "content": answer,
-    })
+    messages.append(
+        {
+            "role": "assistant",
+            "content": answer,
+        }
+    )

@@ -9,22 +9,33 @@ supports three interaction patterns:
 - Interleaved chat: exchange text and audio messages while preserving server
   context across turns, with support for explicitly resetting the conversation.
 
-Set the checkpoint directory:
+Start the server with the Docker setup in docker/liquid-audio (from the
+repository root; see docker/liquid-audio/README.md for the build and the models):
 
 ```
-export CKPT="models/LFM2.5-Audio-1.5B-GGUF"
+docker compose -f docker/liquid-audio/compose.yaml up -d --no-build
 ```
 
-Launch the LFM2.5-Audio server:
+then point this client at its endpoint (the container publishes port 8081):
 
 ```
-llama.cpp/build/bin/llama-liquid-audio-server \
-  -m "$CKPT/LFM2.5-Audio-1.5B-Q4_0.gguf" \
-  -mm "$CKPT/mmproj-LFM2.5-Audio-1.5B-Q4_0.gguf" \
-  -mv "$CKPT/vocoder-LFM2.5-Audio-1.5B-Q4_0.gguf" \
-  --tts-speaker-file "$CKPT/tokenizer-LFM2.5-Audio-1.5B-Q4_0.gguf"
+uv run scripts/chats/liquid_audio_chat.py --base-url http://127.0.0.1:8081/v1
 ```
-  
+
+The default --base-url, http://127.0.0.1:8080/v1, matches a llama-liquid-audio-server
+built and started by hand on port 8080.
+
+The client is push-to-talk: type /record, speak, press Enter to stop, and the reply
+is streamed back as text and audio. Modes (switch with /mode):
+
+- audio-chat (default): spoken questions answered from a fixed hotel context.
+  Typed text is ignored in this mode.
+- interleaved: free chat; accepts typed text and /record or /wav input.
+- asr: /record or /wav returns the transcription.
+- tts: typed text is spoken.
+
+Use headphones, or the microphone picks up the model's voice.
+
 Reference implementation:
 https://github.com/tdakhran/llama.cpp/blob/tarek/feat/os-lfm2.5-audio-1.5b-upstream/tools/liquid-audio/liquid_audio_chat.py
 """
