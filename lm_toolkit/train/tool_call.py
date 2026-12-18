@@ -20,10 +20,12 @@ The metrics are logged with `trainer.log`, so every reporting backend of the tra
 (Trackio, W&B, TensorBoard, ...) gets them next to the loss. The keys follow the
 trainer's convention for several eval datasets, `eval_{name}_{metric}`, e.g.
 `eval_test_strict_accuracy` (Trackio shows it as `eval/test_strict_accuracy`) for a
-dataset named `test`. The validation dataset (`val`) omits the dataset name,
-giving `eval_strict_accuracy`. We report
-the metrics `name_accuracy`, `lenient_accuracy` and `strict_accuracy` in %, as in
-the benchmark summaries.
+dataset named `test`. Two names are special: the validation dataset (`val`) omits its
+name, giving `eval_strict_accuracy`, and the training rows (`train`) are logged as
+`strict_accuracy` with no `eval_`, which the trainer's loggers file under `train/`
+(`train/strict_accuracy`, next to the training loss). We report the metrics
+`name_accuracy`, `lenient_accuracy` and `strict_accuracy` in %, as in the benchmark
+summaries.
 
 Generation is slow: keep the datasets small and `eval_steps` large.
 """
@@ -112,13 +114,24 @@ def evaluate_tool_calls(
     return summarize_calls(scores)
 
 
+def logged_name(key: str) -> str:
+    """The logged key of a score `{dataset}_{metric}`: `eval_{metric}` for the validation
+    rows, `{metric}` for the training rows (no `eval_`: the loggers put it in `train/`),
+    `eval_{dataset}_{metric}` for any other."""
+    if key.startswith("val_"):
+        return "eval_" + key.removeprefix("val_")
+    if key.startswith("train_"):
+        return key.removeprefix("train_")
+    return "eval_" + key
+
+
 class ToolCallEvalCallback(TrainerCallback):
     """Score the tool calls of some datasets at every evaluation of `trainer`.
 
     `datasets` maps a name to the rows to score (e.g. `{"val": val, "train": subset}`).
-    The metrics are logged as `eval_{metric}` for `val`, otherwise
-    `eval_{name}_{metric}` (name, lenient and strict
-    accuracy of every dataset), in the same `trainer.log` call as the evaluation loss,
+    The metrics are logged as `eval_{metric}` for `val`, `{metric}` for `train` and
+    `eval_{name}_{metric}` otherwise (name, lenient and strict accuracy of every
+    dataset), in the same `trainer.log` call as the evaluation loss,
     so a tracker shows them at the same step. The trainer logs the loss before it
     runs the `on_evaluate` callbacks, so while the training runs this callback wraps
     `trainer.log`: when the logs hold `eval_loss` it generates and scores first.
@@ -177,10 +190,7 @@ class ToolCallEvalCallback(TrainerCallback):
             if "eval_loss" in logs:
                 # In place, on purpose: see the class docstring.
                 logs.update(
-                    {
-                        f"eval_{key.removeprefix('val_')}": value
-                        for key, value in self.score().items()
-                    }
+                    {logged_name(key): value for key, value in self.score().items()}
                 )
             return log(logs, *log_args, **log_kwargs)
 

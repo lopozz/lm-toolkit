@@ -50,7 +50,8 @@ class AbsTrainDataset(ABC):
     ) -> list[Any]:
         """Metric callbacks to add to the trainer. Each one logs `eval_{name}_{metric}`
         through the trainer at every evaluation, and keeps its last values in
-        `.scores` as `{name}_{metric}`. Validation logs omit the `val` name.
+        `.scores` as `{name}_{metric}`. Validation logs omit the `val` name; the training
+        rows log as `{metric}` (the loggers file it under `train/`).
         `eval_size` and `train_eval_size` bound generation scoring on each split
         (-1: the whole split); zero skips that split without changing the rows used
         for validation loss.

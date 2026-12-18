@@ -31,8 +31,8 @@ once. Every trial gets its own training config, written to
 values applied (a wrong path or value fails at the start, before any trial runs). The
 metrics a trial can be scored on are the keys of its last evaluation in `log_history`:
 `eval_loss`, plus those of the dataset (`eval_strict_accuracy`,
-`eval_lenient_accuracy`, `eval_name_accuracy`, and `eval_train_*` for the
-training rows of the `mobile-actions` dataset).
+`eval_lenient_accuracy`, `eval_name_accuracy`; the scores of the training rows are
+`strict_accuracy` and so on, without `eval_`, for the `mobile-actions` dataset).
 
 The study lives in a SQLite file, so a stopped search resumes with the same command
 (trials already done count) and several workers can share it. The runs are in Trackio:
