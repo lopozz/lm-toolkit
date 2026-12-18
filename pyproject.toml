@@ -26,6 +26,7 @@ include = ["lm_toolkit*"]
 
 [tool.ruff]
 extend-exclude = ["notebooks", "llama.cpp"]
+force-exclude = true
 
 [tool.uv.sources]
 audio-fc = { git = "https://github.com/Liquid4All/audio-fc", rev = "14871d48c967ee2adff5ffff497bb8bb1329aa25" }
