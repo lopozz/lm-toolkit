@@ -46,6 +46,7 @@ training:
 
   # Logging and experiment tracking
   logging_steps: 5
+  skip_memory_metrics: false   # adds the peak GPU memory to the final metrics (slightly slower)
   report_to: trackio    # none to disable
   project: functiongemma-mobile-actions
   # run_name: ...   # unset, Trackio names the run
