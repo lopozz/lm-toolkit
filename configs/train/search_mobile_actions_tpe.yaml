@@ -1,5 +1,5 @@
 defaults:
-  - search-base
+  - _search_base_
   - _self_
 
 study: mobile-actions-tpe

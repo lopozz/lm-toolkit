@@ -19,7 +19,7 @@ path of the best checkpoint).
 Examples
 --------
     uv run python scripts/train/unsloth_lora_finetune.py \
-        --config-path configs/train/functiongemma-mobile-actions.yaml
+        --config-path configs/train/functiongemma_mobile_actions.yaml
 
 Another model and dataset: a config with
     model: unsloth/Qwen3-0.6B

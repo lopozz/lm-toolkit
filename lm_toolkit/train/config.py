@@ -8,7 +8,7 @@ trl.SFTConfig: its keys are the arguments of that class (so `eval_steps: 0.1` is
 evaluation every 10% of the run); that includes the tracking (`report_to`,
 `project`, `run_name`, `output_dir`, ...).
 
-    config = TrainConfig.from_yaml("configs/train/functiongemma-mobile-actions.yaml")
+    config = TrainConfig.from_yaml("configs/train/functiongemma_mobile_actions.yaml")
     config.training.learning_rate
 
     # A variation of it (what the hyperparameter search does for every trial):

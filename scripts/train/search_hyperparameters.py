@@ -10,7 +10,7 @@ The training script takes `--config-path`, and at the end writes `trainer_state.
     study: my-study                  # Optuna study, also the prefix of the run names (<study>-t000, ...)
     project: my-project              # Trackio project of the runs (default: the study)
     script: scripts/train/unsloth_lora_finetune.py   # the training script of a trial
-    train_config: configs/train/functiongemma-mobile-actions.yaml
+    train_config: configs/train/functiongemma_mobile_actions.yaml
     sampler: tpe                     # tpe | random | grid
     n_trials: 20                     # trials of each call; grid: default is the whole grid
     timeout: 3600                    # seconds after which no new trial starts (optional)
@@ -42,11 +42,11 @@ Examples
 --------
 Search the learning rate and the LoRA rank with TPE (a smarter sampler than a grid):
     uv run python scripts/train/search_hyperparameters.py \
-        --config-path configs/train/search-mobile-actions-tpe.yaml
+        --config-path configs/train/search_mobile_actions_tpe.yaml
 
 The first coarse grid, all 9 combinations:
     uv run python scripts/train/search_hyperparameters.py \
-        --config-path configs/train/search-mobile-actions-grid.yaml
+        --config-path configs/train/search_mobile_actions_grid.yaml
 
 More trials for a study that already ran: run the same command again, it adds
 `n_trials` more (a grid stops by itself when every combination is done).
@@ -132,7 +132,7 @@ def parse_args() -> argparse.Namespace:
         "--config-path",
         type=Path,
         required=True,
-        help="Search config YAML (configs/train/search-*.yaml).",
+        help="Search config YAML (configs/train/search_*.yaml).",
     )
     parser.add_argument("overrides", nargs="*", help="Hydra overrides: key=value")
     return parser.parse_args()
