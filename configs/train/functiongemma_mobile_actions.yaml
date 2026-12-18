@@ -39,7 +39,7 @@ training:
   # (its path is `best_model_checkpoint` in trainer_state.json). `no`: nothing is saved.
   save_strategy: best
   metric_for_best_model: eval_strict_accuracy
-  save_total_limit: 2
+  save_total_limit: 1
   save_only_model: true   # no optimizer state: smaller, but the run can't be resumed
 
   # Logging and experiment tracking
