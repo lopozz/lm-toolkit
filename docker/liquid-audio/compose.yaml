@@ -1,0 +1,35 @@
+services:
+  liquid-audio:
+    image: ${LIQUID_IMAGE:-lm-toolkit/liquid-audio:ec9d1fdd9-cuda12.6-sm89}
+    platform: linux/amd64
+    build:
+      context: .
+      args:
+        CUDA_ARCHITECTURES: ${CUDA_ARCHITECTURES:-89}
+        BUILD_JOBS: ${BUILD_JOBS:-4}
+    gpus: all
+    ports:
+      - "127.0.0.1:${LIQUID_PORT:-8081}:8080"
+    volumes:
+      - type: bind
+        source: ${LIQUID_MODELS_DIR:-../../models/LFM2.5-Audio-1.5B-GGUF}
+        target: /models
+        read_only: true
+        bind:
+          create_host_path: false
+    stop_grace_period: 30s
+    command:
+      - --host
+      - 0.0.0.0
+      - --port
+      - "8080"
+      - -ngl
+      - "99"
+      - -m
+      - /models/LFM2.5-Audio-1.5B-Q4_0.gguf
+      - -mm
+      - /models/mmproj-LFM2.5-Audio-1.5B-Q4_0.gguf
+      - -mv
+      - /models/vocoder-LFM2.5-Audio-1.5B-Q4_0.gguf
+      - --tts-speaker-file
+      - /models/tokenizer-LFM2.5-Audio-1.5B-Q4_0.gguf

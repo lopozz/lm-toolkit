@@ -120,6 +120,76 @@ http://127.0.0.1:8080/v1
 
 ## 💧 Liquid AI Audio Models
 
+The Liquid audio server (`llama-liquid-audio-server`) is built from a llama.cpp
+fork that is not part of the default branch used by this repository. The
+recommended way to run it is the pinned CUDA container in
+[docker/liquid-audio](docker/liquid-audio/README.md), which builds that fork
+independently of the `llama.cpp/` submodule and never touches it.
+
+### Run the server with Docker
+
+From the repository root, with the four GGUF files of
+`LiquidAI/LFM2.5-Audio-1.5B-GGUF` in `models/LFM2.5-Audio-1.5B-GGUF`
+(download commands below):
+
+```bash
+docker compose -f docker/liquid-audio/compose.yaml build        # once, slow
+docker compose -f docker/liquid-audio/compose.yaml up -d --no-build
+docker compose -f docker/liquid-audio/compose.yaml logs -f       # wait for "Server ready"
+```
+
+To skip the build, run the published image (it contains the server only; the
+models are still mounted from `models/LFM2.5-Audio-1.5B-GGUF`):
+
+```bash
+export LIQUID_IMAGE=ghcr.io/lopozz/liquid-audio-server@sha256:ee59ac1dcf16a21079548bfff1fd6c35ec7eedd950285fc9464f0783f46359bd
+docker compose -f docker/liquid-audio/compose.yaml pull
+docker compose -f docker/liquid-audio/compose.yaml up -d --no-build
+```
+
+The OpenAI-compatible endpoint is `http://127.0.0.1:8081/v1`. This server
+implements only the chat-completions API: `/health` and `/v1/models` return 404.
+Stop it with:
+
+```bash
+docker compose -f docker/liquid-audio/compose.yaml down
+```
+
+### Talk to it
+
+[scripts/chats/liquid_audio_chat.py](scripts/chats/liquid_audio_chat.py) is an
+interactive push-to-talk client. It needs a microphone and speakers on the host;
+the container only provides the HTTP endpoint.
+
+```bash
+uv run scripts/chats/liquid_audio_chat.py --base-url http://127.0.0.1:8081/v1
+```
+
+The default `--base-url` uses port 8080, which matches a server started by hand
+(see below), not the container.
+
+Type `/record`, speak, then press Enter to stop: the reply streams back as text
+and audio, followed by a line of timings. Use headphones, or the microphone picks
+up the model's voice.
+
+| Mode (`/mode <name>`) | What it does |
+|---|---|
+| `audio-chat` (default) | Spoken questions answered from a fixed hotel context. Typed text is ignored. |
+| `interleaved` | Free chat. Accepts typed text and `/record` or `/wav <file>`; context is kept across turns. |
+| `asr` | `/record` or `/wav <file>` returns the transcription. |
+| `tts` | Type text and it is spoken. |
+
+Other commands: `/reset` clears the conversation, `/help`, `/quit`.
+`--max-tokens` limits the reply length. `--no-audio-playback` turns off playback.
+
+For an automated check of the container (TTS, ASR, interleaved input and a
+continuation turn), run `python3 docker/liquid-audio/smoke_test.py`.
+
+### Build the server without Docker
+
+The sections below build the same server directly on the host, from the
+llama.cpp submodule switched to the fork branch. The models are the same.
+
 Support for:
 
 ```text
