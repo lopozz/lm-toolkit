@@ -10,3 +10,4 @@ sparse_retrieval_comparison.json
 wavs/
 data/
 unsloth_*/
+trainer_output/
