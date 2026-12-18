@@ -3,7 +3,8 @@
 One YAML file describes a whole run: the model, the dataset and the settings of LoRA,
 the training, the evaluation and the tracking. The defaults live here, on the fields,
 so a config only lists what it changes. An unknown key, a wrong type or an out-of-range
-value is an error that names the key, before anything is loaded.
+value is an error that names the key, before anything is loaded. The `training` fields
+have the names of trl.SFTConfig.
 
     config = TrainConfig.from_yaml("configs/train/functiongemma-mobile-actions.yml")
     config.training.learning_rate
@@ -48,8 +49,11 @@ class LoraConfig(Section):
 
 
 class TrainingConfig(Section):
+    """Fields named like the arguments of trl.SFTConfig that the script fills from them
+    (`optim`, `save_strategy` and the evaluation schedule are set by the script)."""
+
     learning_rate: float = Field(2e-4, gt=0)
-    epochs: float = Field(
+    num_train_epochs: float = Field(
         1.0, gt=0, description="Passes over the train rows (ignored with max_steps)."
     )
     max_steps: int | None = Field(
@@ -57,9 +61,13 @@ class TrainingConfig(Section):
         ge=1,
         description="Optimizer steps. Rounded up to a multiple of the evaluation interval.",
     )
-    batch_size: int = Field(4, ge=1, description="Per device.")
+    per_device_train_batch_size: int = Field(4, ge=1)
     gradient_accumulation_steps: int = Field(4, ge=1)
-    warmup_ratio: float = Field(0.05, ge=0, le=1)
+    warmup_steps: float = Field(
+        0.05,
+        ge=0,
+        description="Below 1: a ratio of the steps of the run; from 1: a number of steps.",
+    )
     weight_decay: float = Field(0.01, ge=0)
     lr_scheduler_type: str = "linear"
     seed: int = 3407

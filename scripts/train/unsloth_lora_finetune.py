@@ -4,9 +4,10 @@ Fine-tune a causal LM with LoRA (Unsloth) on a dataset of the repo: one run.
 This is the unit the hyperparameter search (scripts/train/search_hyperparameters.py)
 launches once per trial.
 
-A run is described by its config only (see lm_toolkit/train/config.py for every 
-setting and its default). The defaults follow Unsloth's LoRA
-guide: effective batch size 16 (4 x 4), weight decay 0.01, warmup 5% of the steps,
+A run is described by its config only (see lm_toolkit/train/config.py for every
+setting and its default). The `training` fields have the names of trl.SFTConfig; the
+defaults follow Unsloth's LoRA guide (effective batch size 16 = 4 x 4, weight decay
+0.01, warmup 5% of the steps).
 `lora_alpha` = `r` x `lora_alpha_ratio`, LoRA on all linear layers. To try a variation
 copy the config and change it.
 
@@ -60,9 +61,11 @@ def plan_steps(config: TrainConfig, rows: int) -> tuple[int, int]:
     """(max_steps, eval_steps): the steps of the run, rounded up so that the last
     step is an evaluation too."""
     training = config.training
-    per_step = training.batch_size * training.gradient_accumulation_steps
+    per_step = (
+        training.per_device_train_batch_size * training.gradient_accumulation_steps
+    )
     steps = training.max_steps or math.ceil(
-        training.epochs * math.ceil(rows / per_step)
+        training.num_train_epochs * math.ceil(rows / per_step)
     )
     eval_steps = max(1, math.ceil(steps / config.evaluation.num_evals))
     return math.ceil(steps / eval_steps) * eval_steps, eval_steps
@@ -118,9 +121,9 @@ def main() -> None:
     output_dir = tracking.output_dir / run_name if run_name else tracking.output_dir
     sft_args = dict(
         dataset_text_field="text",
-        per_device_train_batch_size=training.batch_size,
+        per_device_train_batch_size=training.per_device_train_batch_size,
         gradient_accumulation_steps=training.gradient_accumulation_steps,
-        warmup_steps=round(training.warmup_ratio * max_steps),
+        warmup_steps=training.warmup_steps,
         max_steps=max_steps,
         eval_strategy="steps",
         eval_steps=eval_steps,
