@@ -85,6 +85,12 @@ class EvaluationConfig(Section):
         description="Train rows scored with the dataset's metrics, to see overfitting. "
         "-1: all of them; 0 skips them.",
     )
+    early_stopping_patience: int | None = Field(
+        None,
+        ge=1,
+        description="Stop training when `training.metric_for_best_model` has not "
+        "improved for this many evaluations in a row. Unset: train to the end.",
+    )
 
 
 class DatasetConfig(BaseModel):

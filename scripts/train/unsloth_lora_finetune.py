@@ -42,6 +42,7 @@ from pathlib import Path
 
 import yaml
 
+from transformers import EarlyStoppingCallback
 from trl import SFTTrainer
 
 from lm_toolkit.train import TRAIN_DATASETS
@@ -140,6 +141,10 @@ def main() -> None:
         eval_size=config.evaluation.eval_size,
         train_eval_size=config.evaluation.train_eval_size,
     )
+    if config.evaluation.early_stopping_patience:
+        callbacks.append(
+            EarlyStoppingCallback(config.evaluation.early_stopping_patience)
+        )
     for callback in callbacks:
         trainer.add_callback(callback)
 
