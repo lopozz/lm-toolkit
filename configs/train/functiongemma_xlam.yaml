@@ -53,6 +53,7 @@ training:
   project: functiongemma-xlam
 
 evaluation:
-  eval_size: -1   # every validation row
+  eval_size: 500   # rows the model generates calls for, to score them (a stratified subset
+                   # of the evaluation rows); -1: all. The loss always uses every row.
   train_eval_size: 0
   early_stopping_patience: 3   # on training.metric_for_best_model (eval_loss)

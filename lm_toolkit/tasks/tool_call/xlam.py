@@ -167,6 +167,29 @@ def test_ids(samples: list[dict[str, Any]], fraction: float, seed: int) -> set[i
     return chosen
 
 
+def stratified_indices(rows: Dataset, count: int, seed: int = SUBSET_SEED) -> list[int]:
+    """The positions of `count` rows that keep the share of every group of rows with the
+    same number of calls (1, 2, 3 or more) and tools offered (1 to 5 or more), as the
+    split does. Inside a group the rows are those with the smallest hash of their id, so
+    the choice is the same every time."""
+    groups: dict[tuple[int, int], list[int]] = {}
+    for position, (calls, tools) in enumerate(zip(rows["calls"], rows["tools"])):
+        key = (min(len(json.loads(calls)), 3), min(len(json.loads(tools)), 5))
+        groups.setdefault(key, []).append(position)
+    quota = {key: count * len(members) / len(rows) for key, members in groups.items()}
+    take = {key: int(value) for key, value in quota.items()}
+    # The rows the rounding down left over go to the groups with the largest remainders.
+    by_remainder = sorted(groups, key=lambda key: (take[key] - quota[key], key))
+    for key in by_remainder[: count - sum(take.values())]:
+        take[key] += 1
+    ids = rows["id"]
+    chosen: list[int] = []
+    for key, members in groups.items():
+        members.sort(key=lambda position: fingerprint(ids[position], seed))
+        chosen += members[: take[key]]
+    return sorted(chosen)
+
+
 class XLam(ReferenceCallsDataset):
     metadata = ToolCallMetadata(
         name="xlam",
@@ -400,14 +423,19 @@ class XLam(ReferenceCallsDataset):
             ("train", train, train_eval_size),
         ):
             if size and len(rows):
-                count = len(rows) if size < 0 else min(size, len(rows))
+                # A subset keeps the shares of calls and tools of the rows it is taken from.
+                positions = (
+                    range(len(rows))
+                    if size < 0 or size >= len(rows)
+                    else stratified_indices(rows, size)
+                )
                 # Plain lists: the tools of each row have their own schema.
                 datasets[name] = [
                     {
                         "messages": self.messages(rows[i]),
                         "tools": json.loads(rows[i]["tools"]),
                     }
-                    for i in range(count)
+                    for i in positions
                 ]
         if not datasets:
             return []
