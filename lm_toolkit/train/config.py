@@ -58,7 +58,7 @@ def compose_config(
 def resolve_model(data: dict[str, Any]) -> dict[str, Any]:
     """`model_config: configs/model/x.yml`: the model, its `system_prompt` and its
     `tool_call_parser` are the ones the benchmark uses (that file, read by
-    `evaluate_tool_call.py`), so that training and benchmarking use the same model and
+    `tool_call.py`), so that training and benchmarking use the same model and
     format. A key set in the training config itself wins over the file."""
     path = data.pop("model_config", None)
     if path is None:
@@ -74,7 +74,7 @@ def resolve_model(data: dict[str, Any]) -> dict[str, Any]:
 
 def resolve_dataset(data: dict[str, Any]) -> dict[str, Any]:
     """`dataset: {config: configs/ds/x.yml, ...}`: the dataset, and how its rows are split,
-    come from that benchmark config (the one `evaluate_tool_call.py` reads), so that
+    come from that benchmark config (the one `tool_call.py` reads), so that
     training and benchmarking use the same rows. The settings of the training config
     (`train_size`, ...) are added to those of the file, and the result replaces the
     section: a run's saved `config.yaml` says everything about the rows."""

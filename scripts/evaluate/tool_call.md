@@ -6,7 +6,7 @@ completion servers. It runs a model on a tool-calling dataset (a class in
 with the dataset's own protocol. For AudioFC (read from the transcripts of its
 spoken requests) that is Liquid's `audio_fc` package; Google's Mobile Actions is
 scored by comparing the calls with the reference. Both have an optional LLM judge for
-what the local checks cannot decide. See the docstring of `evaluate_tool_call.py`
+what the local checks cannot decide. See the docstring of `tool_call.py`
 for the details.
 
 The evaluator uses the same client path for vLLM, llama.cpp, and any other
@@ -18,7 +18,7 @@ The scorer comes with the `tool-call` dependency group. The model config sets th
 model name and the system prompt (`configs/model/`).
 
 ```bash
-uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+uv run --group tool-call python scripts/evaluate/tool_call.py \
   --base-url http://localhost:8000/v1 \
   --api-key EMPTY \
   --model-config configs/model/functiongemma-270m-it.yml \

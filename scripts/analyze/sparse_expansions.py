@@ -13,16 +13,18 @@ from sentence_transformers import SparseEncoder
 # Configuration
 # =============================================================================
 
-TEXTS = ['Chi mantiene il potere di firma congiunta sul conto fruttifero a doppia firma per assicurare la corretta erogazione?',
- 'Quale studio accademico commissionato dal Forum economico mondiale riportò maggiori perdite di occupazione per le acquisizioni rispetto a imprese confrontate?',
- 'Perché i ministri hanno sollecitato riallocare il sostegno pubblico dai salvataggi settoriali a programmi ampi per riequilibrare il mercato?',
- "Entro quanto tempo le parti interessate devono manifestarsi dopo la pubblicazione dell'avviso per preservare diritti procedurali e presentare richieste individuali?",
- "Quale bando richiede l'istituzione di un elenco europeo di indirizzi URL contenenti immagini pedopornografiche accessibile alle autorità di polizia nazionali?",
- 'Quale valutazione collega classificazioni di entità a fonti di reddito e posizione finanziaria, enfatizzando indebitamento e soglia rischio basso/alto?',
- "Come i pagamenti anticipati per l'accesso riducono inefficienze allocazione scorte permettendo ai produttori di competere e segnalare fiducia nel lancio?",
- 'Come calcolare la compensazione per operatore non selezionato via gara, paragonato a impresa ipotetica efficiente dotata di mezzi di trasporto?',
- 'Come può una riduzione tariffaria imposta dal governo, finanziata da prelievo parafiscale a fondo statale, avvantaggiare ingiustamente solo tre società?',
- "Perché il Tribunale ha evitato di scegliere tra due opzioni di calcolo e ha ignorato l'anzianità concentrandosi sulla retribuzione base?"]
+TEXTS = [
+    "Chi mantiene il potere di firma congiunta sul conto fruttifero a doppia firma per assicurare la corretta erogazione?",
+    "Quale studio accademico commissionato dal Forum economico mondiale riportò maggiori perdite di occupazione per le acquisizioni rispetto a imprese confrontate?",
+    "Perché i ministri hanno sollecitato riallocare il sostegno pubblico dai salvataggi settoriali a programmi ampi per riequilibrare il mercato?",
+    "Entro quanto tempo le parti interessate devono manifestarsi dopo la pubblicazione dell'avviso per preservare diritti procedurali e presentare richieste individuali?",
+    "Quale bando richiede l'istituzione di un elenco europeo di indirizzi URL contenenti immagini pedopornografiche accessibile alle autorità di polizia nazionali?",
+    "Quale valutazione collega classificazioni di entità a fonti di reddito e posizione finanziaria, enfatizzando indebitamento e soglia rischio basso/alto?",
+    "Come i pagamenti anticipati per l'accesso riducono inefficienze allocazione scorte permettendo ai produttori di competere e segnalare fiducia nel lancio?",
+    "Come calcolare la compensazione per operatore non selezionato via gara, paragonato a impresa ipotetica efficiente dotata di mezzi di trasporto?",
+    "Come può una riduzione tariffaria imposta dal governo, finanziata da prelievo parafiscale a fondo statale, avvantaggiare ingiustamente solo tre società?",
+    "Perché il Tribunale ha evitato di scegliere tra due opzioni di calcolo e ha ignorato l'anzianità concentrandosi sulla retribuzione base?",
+]
 
 
 SPLADE_MODELS = [
@@ -95,6 +97,7 @@ def rows_from_expansions(
 # =============================================================================
 # SPLADE expansion
 # =============================================================================
+
 
 def load_sparse_encoder(model_name: str) -> SparseEncoder:
     """
@@ -198,6 +201,7 @@ def run_splade_model(
 # BM25 expansion
 # =============================================================================
 
+
 def build_bm25_retriever(texts: List[str]) -> bm25s.BM25:
     corpus_tokens = bm25s.tokenize(texts)
 
@@ -292,6 +296,7 @@ def run_bm25_model(
 # =============================================================================
 # Main
 # =============================================================================
+
 
 def generate_all_expansions() -> Dict[str, Any]:
     output = {}

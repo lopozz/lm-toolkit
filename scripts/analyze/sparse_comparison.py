@@ -84,7 +84,9 @@ def load_predictions(
     )
     payload = json.loads(path.read_text(encoding="utf-8"))
     return {
-        str(query_id): {str(doc_id): float(score) for doc_id, score in documents.items()}
+        str(query_id): {
+            str(doc_id): float(score) for doc_id, score in documents.items()
+        }
         for query_id, documents in payload[language][split].items()
     }
 
@@ -125,7 +127,9 @@ def parse_models(values: list[str] | None) -> dict[str, str]:
     return models
 
 
-def displayed_documents(results: dict[str, float], gold_ids: set[str]) -> list[dict[str, Any]]:
+def displayed_documents(
+    results: dict[str, float], gold_ids: set[str]
+) -> list[dict[str, Any]]:
     ranked = sorted(results.items(), key=lambda item: item[1], reverse=True)
     ranked_lookup = {
         doc_id: {"rank": rank, "score": score}
@@ -143,7 +147,10 @@ def displayed_documents(results: dict[str, float], gold_ids: set[str]) -> list[d
     top_ids = {document["doc_id"] for document in top_documents}
     missing_gold = sorted(
         gold_ids - top_ids,
-        key=lambda doc_id: (ranked_lookup.get(doc_id, {}).get("rank", math.inf), doc_id),
+        key=lambda doc_id: (
+            ranked_lookup.get(doc_id, {}).get("rank", math.inf),
+            doc_id,
+        ),
     )
     extra_gold = [
         {
@@ -163,7 +170,9 @@ def ndcg_at_k(results: dict[str, float], gold_ids: set[str], k: int) -> float:
 
     ranked_ids = [
         doc_id
-        for doc_id, _ in sorted(results.items(), key=lambda item: item[1], reverse=True)[:k]
+        for doc_id, _ in sorted(
+            results.items(), key=lambda item: item[1], reverse=True
+        )[:k]
     ]
     dcg = sum(
         1.0 / math.log2(rank + 2)
@@ -193,7 +202,9 @@ def tensor_expansion(vector: Any, vocab: dict[int, str]) -> Expansion:
         active = zip(indices.tolist(), values.tolist(), strict=False)
     else:
         active_indices = torch.nonzero(vector > 0, as_tuple=False).flatten()
-        active = zip(active_indices.tolist(), vector[active_indices].tolist(), strict=False)
+        active = zip(
+            active_indices.tolist(), vector[active_indices].tolist(), strict=False
+        )
 
     expansion = [
         {"token": vocab.get(int(index), f"[UNK_{index}]"), "weight": float(weight)}
@@ -225,9 +236,13 @@ def encode_splade_texts(
         batch_texts = [texts[text_id] for text_id in batch_ids]
         with torch.no_grad():
             if mode == "query":
-                vectors = model.encode_query(batch_texts, convert_to_sparse_tensor=False)
+                vectors = model.encode_query(
+                    batch_texts, convert_to_sparse_tensor=False
+                )
             else:
-                vectors = model.encode_document(batch_texts, convert_to_sparse_tensor=False)
+                vectors = model.encode_document(
+                    batch_texts, convert_to_sparse_tensor=False
+                )
 
         for text_id, vector in zip(batch_ids, vectors, strict=True):
             encoded[text_id] = tensor_expansion(vector, vocab)
@@ -254,7 +269,9 @@ def bm25_document_expansions(
         if doc_id in selected_doc_ids
     }
     expansions: dict[str, Expansion] = defaultdict(list)
-    inverse_vocab = {token_id: token for token, token_id in retriever.vocab_dict.items()}
+    inverse_vocab = {
+        token_id: token for token, token_id in retriever.vocab_dict.items()
+    }
     data = retriever.scores["data"]
     indices = retriever.scores["indices"]
     indptr = retriever.scores["indptr"]
@@ -264,11 +281,15 @@ def bm25_document_expansions(
         for token_id, token in inverse_vocab.items()
         if token_id + 1 < len(indptr)
     )
-    for token_id, token in track(indexed_tokens, description="[BM25] Collecting document weights"):
+    for token_id, token in track(
+        indexed_tokens, description="[BM25] Collecting document weights"
+    ):
         for offset in range(indptr[token_id], indptr[token_id + 1]):
             doc_id = selected_positions.get(int(indices[offset]))
             if doc_id is not None and float(data[offset]) > 0:
-                expansions[doc_id].append({"token": token, "weight": float(data[offset])})
+                expansions[doc_id].append(
+                    {"token": token, "weight": float(data[offset])}
+                )
 
     return {
         doc_id: sort_expansion(expansions.get(doc_id, []))
@@ -281,12 +302,18 @@ def selected_query_ids(
     query_ids: list[str] | None,
     query_limit: int | None,
 ) -> list[str]:
-    common_ids = set.intersection(*(set(model_predictions) for model_predictions in predictions.values()))
+    common_ids = set.intersection(
+        *(set(model_predictions) for model_predictions in predictions.values())
+    )
     if query_ids:
         requested_ids = [str(query_id) for query_id in query_ids]
-        missing_ids = [query_id for query_id in requested_ids if query_id not in common_ids]
+        missing_ids = [
+            query_id for query_id in requested_ids if query_id not in common_ids
+        ]
         if missing_ids:
-            raise ValueError(f"Query IDs missing from at least one prediction file: {missing_ids}")
+            raise ValueError(
+                f"Query IDs missing from at least one prediction file: {missing_ids}"
+            )
         return requested_ids[:query_limit]
 
     return sorted(common_ids)[:query_limit]
@@ -297,7 +324,9 @@ def generate_comparison(args: argparse.Namespace) -> dict[str, Any]:
     if args.query_limit is not None and args.query_limit < 1:
         raise ValueError("--query-limit must be a positive integer.")
     if not args.skip_bm25 and args.bm25_label in splade_models:
-        raise ValueError(f"BM25 label collides with a SPLADE model label: {args.bm25_label}")
+        raise ValueError(
+            f"BM25 label collides with a SPLADE model label: {args.bm25_label}"
+        )
 
     model_names = dict(splade_models)
     if not args.skip_bm25:
@@ -321,7 +350,9 @@ def generate_comparison(args: argparse.Namespace) -> dict[str, Any]:
 
     displayed_by_model = {
         label: {
-            query_id: displayed_documents(model_predictions[query_id], gold_ids.get(query_id, set()))
+            query_id: displayed_documents(
+                model_predictions[query_id], gold_ids.get(query_id, set())
+            )
             for query_id in query_ids
         }
         for label, model_predictions in predictions.items()
@@ -343,7 +374,9 @@ def generate_comparison(args: argparse.Namespace) -> dict[str, Any]:
         }
     )
     if missing_docs:
-        raise ValueError(f"Retrieved document IDs missing from the dataset: {missing_docs[:10]}")
+        raise ValueError(
+            f"Retrieved document IDs missing from the dataset: {missing_docs[:10]}"
+        )
 
     query_representations: dict[str, dict[str, Expansion]] = {}
     document_expansions: dict[str, dict[str, Expansion]] = {}
@@ -423,7 +456,9 @@ def generate_comparison(args: argparse.Namespace) -> dict[str, Any]:
                 for document in displayed_by_model[label][query_id]
             ]
             models[label] = {
-                "ndcg_at_10": ndcg_at_k(predictions[label][query_id], gold_ids.get(query_id, set()), NDCG_K),
+                "ndcg_at_10": ndcg_at_k(
+                    predictions[label][query_id], gold_ids.get(query_id, set()), NDCG_K
+                ),
                 "query_representation": query_representations[label][query_id],
                 "documents": documents,
             }

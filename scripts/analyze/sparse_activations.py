@@ -1,7 +1,7 @@
 """
 Evaluate sparse-encoder activation behavior over a full retrieval dataset.
 
-Unlike evaluate_mteb.py, which measures ranking quality (nDCG, MAP, recall),
+Unlike scripts/evaluate/evaluate_mteb.py, which measures ranking quality (nDCG, MAP, recall),
 this script measures how a SPLADE-style model represents queries and documents:
 
 - NNZ: Number of vocabulary dimensions with non-zero activation.
@@ -17,7 +17,7 @@ representation behavior across models on the same dataset.
 
 Typical usage:
 
-    python3 scripts/splade/evaluate_sparsity.py \
+    python3 scripts/analyze/sparse_activations.py \
       --model lopozz/splade-bert-base-italian-xxl-uncased \
       --task-name MuPLeR-retrieval --language it
 """

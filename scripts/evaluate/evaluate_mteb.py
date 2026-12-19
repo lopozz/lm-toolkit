@@ -26,20 +26,20 @@ recompute with another k).
 Examples
 --------
 BM25 baseline:
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model mteb/baseline-bm25s
 
 SPLADE model:
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model lopozz/splade-bert-base-italian-xxl-uncased
 
 SPLADE model, inference-free queries and top-64 pruning:
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model nickprock/splade-bert-base-italian-xxl-uncased-cv \
         --inference-free
 
 Dense model:
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model google/embeddinggemma-300m --batch-size 32
 
 GGUF dense model served by llama-server. Start the server first, e.g. with
@@ -51,13 +51,13 @@ Docker (--host 0.0.0.0 is needed to reach it from outside the container;
         -hf ggml-org/embeddinggemma-300M-GGUF --embedding --pooling mean \
         -np 8 -c 16384 -b 2048 -ub 2048 -ngl 99 --host 0.0.0.0 --port 8080
 Then run (use a distinct --model name, it is only the results label):
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model google/embeddinggemma-300m-Q8_0 \
         --llama-server-url http://localhost:8080
 
 Reciprocal rank fusion of previous runs, joined with '+' (each run must have
 been evaluated before, so its prediction_folder exists under --results-dir):
-    uv run python scripts/splade/evaluate_mteb.py \
+    uv run python scripts/evaluate/evaluate_mteb.py \
         --model mteb/baseline-bm25s+google/embeddinggemma-300m --rrf-k 60
 """
 

@@ -40,22 +40,22 @@ llama-server `--alias`).
 
 The server must support tool calling (for vLLM `--enable-auto-tool-choice` and
 the tool-call parser of the model; for llama-server `--jinja`), see
-scripts/tool_calls/README.md.
+scripts/evaluate/tool_call.md.
 
 Examples
 --------
 Smoke test, 5 rows per task:
-    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+    uv run --group tool-call python scripts/evaluate/tool_call.py \
         --base-url http://localhost:8000/v1 \
         --model-config configs/model/functiongemma-270m-it.yml --limit 5
 
 Only the tasks FunctionGemma was trained for (single turn):
-    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+    uv run --group tool-call python scripts/evaluate/tool_call.py \
         --model-config configs/model/functiongemma-270m-it.yml \
         --tasks single_turn_single_call single_turn_parallel_calls
 
 Full run with 10 candidate tools per scenario:
-    uv run --group tool-call python scripts/tool_calls/evaluate_tool_call.py \
+    uv run --group tool-call python scripts/evaluate/tool_call.py \
         --base-url http://localhost:8000/v1 \
         --model-config configs/model/functiongemma-270m-it.yml --num-tools 10
 """

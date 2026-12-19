@@ -10,7 +10,7 @@ two models/personas against each other, or generating synthetic multi-turn
 conversation data.
 
 Example:
-    python3 scripts/language_arena.py \
+    python3 scripts/chats/language_arena.py \
       --base-url http://localhost:8000/v1 \
       --model-a mistralai/Ministral-3-3B-Instruct-2512 \
       --model-b mistralai/Ministral-3-3B-Instruct-2512 \
@@ -67,11 +67,18 @@ def run_arena(
 
         title = f"{speaker.upper()} · {model}"
         accumulated = ""
-        with Live(Panel("", title=title, border_style=styles[speaker]), console=console, refresh_per_second=15) as live:
+        with Live(
+            Panel("", title=title, border_style=styles[speaker]),
+            console=console,
+            refresh_per_second=15,
+        ) as live:
+
             def on_delta(delta: str) -> None:
                 nonlocal accumulated
                 accumulated += delta
-                live.update(Panel(accumulated, title=title, border_style=styles[speaker]))
+                live.update(
+                    Panel(accumulated, title=title, border_style=styles[speaker])
+                )
 
             reply = stream_chat_completion(
                 client=client,
@@ -87,7 +94,7 @@ def run_arena(
     return transcript
 
 
-CONFIGS_DIR = Path(__file__).resolve().parent.parent / "configs" / "arena"
+CONFIGS_DIR = Path(__file__).resolve().parents[2] / "configs" / "arena"
 
 
 def load_scenario_prompts(scenario: str) -> tuple[str, str]:
@@ -102,23 +109,56 @@ def load_scenario_prompts(scenario: str) -> tuple[str, str]:
             f"Scenario {scenario!r} is missing: {', '.join(str(path) for path in missing)}"
         )
 
-    return system_a_path.read_text(encoding="utf-8").strip(), system_b_path.read_text(encoding="utf-8").strip()
+    return system_a_path.read_text(encoding="utf-8").strip(), system_b_path.read_text(
+        encoding="utf-8"
+    ).strip()
 
 
 def parse_args() -> argparse.Namespace:
-    parser = argparse.ArgumentParser(description="Two LLMs talk to each other over an OpenAI-compatible endpoint.")
-    parser.add_argument("--base-url", default="http://localhost:8000/v1", help="OpenAI-compatible API base URL (e.g. http://localhost:8000/v1)")
-    parser.add_argument("--api-key", default="", help="Bearer token for the endpoint, if required")
+    parser = argparse.ArgumentParser(
+        description="Two LLMs talk to each other over an OpenAI-compatible endpoint."
+    )
+    parser.add_argument(
+        "--base-url",
+        default="http://localhost:8000/v1",
+        help="OpenAI-compatible API base URL (e.g. http://localhost:8000/v1)",
+    )
+    parser.add_argument(
+        "--api-key", default="", help="Bearer token for the endpoint, if required"
+    )
     parser.add_argument("--model-a", required=True)
     parser.add_argument("--model-b", required=True)
-    parser.add_argument("--scenario", help=f"Name of a scenario dir under {CONFIGS_DIR} containing system_a.txt and system_b.txt")
-    parser.add_argument("--system-a", help="System prompt for speaker A (overrides --scenario if both given)")
-    parser.add_argument("--system-b", help="System prompt for speaker B (overrides --scenario if both given)")
-    parser.add_argument("--opener", required=True, help="First message, sent as speaker A's opening line")
-    parser.add_argument("--turns", type=int, default=10, help="Number of replies to generate (alternating A/B)")
+    parser.add_argument(
+        "--scenario",
+        help=f"Name of a scenario dir under {CONFIGS_DIR} containing system_a.txt and system_b.txt",
+    )
+    parser.add_argument(
+        "--system-a",
+        help="System prompt for speaker A (overrides --scenario if both given)",
+    )
+    parser.add_argument(
+        "--system-b",
+        help="System prompt for speaker B (overrides --scenario if both given)",
+    )
+    parser.add_argument(
+        "--opener",
+        required=True,
+        help="First message, sent as speaker A's opening line",
+    )
+    parser.add_argument(
+        "--turns",
+        type=int,
+        default=10,
+        help="Number of replies to generate (alternating A/B)",
+    )
     parser.add_argument("--temperature", type=float, default=0.3)
     parser.add_argument("--max-tokens", type=int, default=512)
-    parser.add_argument("--output", type=Path, default=None, help="Path to write the transcript as JSONL; defaults to transcripts/<timestamp>.jsonl")
+    parser.add_argument(
+        "--output",
+        type=Path,
+        default=None,
+        help="Path to write the transcript as JSONL; defaults to transcripts/<timestamp>.jsonl",
+    )
     args = parser.parse_args()
 
     if not args.scenario and not (args.system_a and args.system_b):

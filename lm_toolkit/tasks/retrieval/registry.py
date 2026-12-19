@@ -1,5 +1,5 @@
 """Single source of truth for how to load each custom/local retrieval task's
-corpus, queries, and qrels -- shared between scripts/splade/evaluate_mteb.py
+corpus, queries, and qrels -- shared between scripts/evaluate/evaluate_mteb.py
 (ranking quality) and lm_toolkit/benchmarks/sparse_analysis.py (activation
 behavior), so the two don't maintain separate, drifting copies of the same
 per-task-name special-casing.

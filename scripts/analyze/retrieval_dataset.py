@@ -1,5 +1,5 @@
 """
-Dataset-distribution analysis for SPLADE retrieval datasets: token
+Dataset-distribution analysis for retrieval datasets: token
 length, vocabulary size, and truncation rate for queries and documents. Uses
 only a tokenizer, never the sparse encoder itself -- meant as a first look
 at a dataset's shape before running the (much more expensive) encoder-based
@@ -7,14 +7,14 @@ analysis in lm_toolkit/benchmarks/sparse_analysis.py.
 
 Typical usage:
 
-    python3 scripts/splade/analyze_dataset_stats.py \
+    python3 scripts/analyze/retrieval_dataset.py \
       --tokenizer lopozz/splade-bert-base-italian-xxl-uncased \
       --task-name MuPLeR-retrieval --language it
 
 Or against a local dataset directory (expects {split}_corpus.parquet and
 {split}_queries.parquet inside it) instead of an MTEB task:
 
-    python3 scripts/splade/analyze_dataset_stats.py \
+    python3 scripts/analyze/retrieval_dataset.py \
       --tokenizer lopozz/splade-bert-base-italian-xxl-uncased \
       --data-dir data/sberquad_mteb_itquad --split test
 """

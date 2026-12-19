@@ -1,6 +1,6 @@
 """Turn the best checkpoint of a training run into quantized GGUF models.
 
-    uv run python scripts/export_gguf.py outputs/trainer_output/<run>
+    uv run python scripts/export/gguf.py outputs/trainer_output/<run>
 
 Steps, all done by llama.cpp's own tools:
     1. `convert_lora_to_gguf.py`  adapter checkpoint        -> adapter.gguf
@@ -22,7 +22,7 @@ from pathlib import Path
 
 from huggingface_hub import snapshot_download
 
-ROOT = Path(__file__).resolve().parents[1]
+ROOT = Path(__file__).resolve().parents[2]
 BINARIES = ("llama-export-lora", "llama-quantize")
 
 
