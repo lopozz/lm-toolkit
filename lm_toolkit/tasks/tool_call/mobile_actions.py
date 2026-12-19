@@ -95,6 +95,7 @@ class MobileActions(AbsToolCallDataset):
     # The developer message of every row already holds the date and the
     # "You are a model that can do function calling..." phrase.
     uses_model_system_prompt = False
+    judge_prompt = JUDGE_PROMPT
 
     def _load_rows(self) -> list[dict[str, Any]]:
         from huggingface_hub import hf_hub_download
@@ -192,7 +193,9 @@ class MobileActions(AbsToolCallDataset):
         arguments. An unusable answer, or a failed request, stays `pending`."""
         provenance = {
             "judge_requested_model": judge.model,
-            "judge_prompt_sha256": hashlib.sha256(JUDGE_PROMPT.encode()).hexdigest(),
+            "judge_prompt_sha256": hashlib.sha256(
+                self.judge_prompt.encode()
+            ).hexdigest(),
         }
         case = {
             "conversation": row["messages"],
@@ -213,7 +216,7 @@ class MobileActions(AbsToolCallDataset):
             response = await judge.client.chat.completions.create(
                 model=judge.model,
                 messages=[
-                    {"role": "system", "content": JUDGE_PROMPT},
+                    {"role": "system", "content": self.judge_prompt},
                     {
                         "role": "user",
                         "content": json.dumps(case, ensure_ascii=False),

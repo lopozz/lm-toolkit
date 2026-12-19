@@ -10,7 +10,6 @@ one to one in any order.
 """
 
 import json
-from itertools import permutations
 from typing import Any
 
 # The judge-free flags of one prediction, and the accuracies they summarize to.
@@ -51,17 +50,37 @@ def arguments_match(actual: dict, expected: dict, strict: bool) -> bool:
 
 
 def calls_match(actual: list[dict], expected: list[dict], strict: bool) -> bool:
-    """Some one-to-one pairing of the calls matches by name and arguments."""
+    """Some one-to-one pairing of the calls matches by name and arguments.
+
+    Each predicted call is paired with an expected one it matches, and when every
+    candidate is taken, the call that holds one is moved to another (an augmenting
+    path). Trying every order of the calls would find the same answer in n! steps.
+    """
     if len(actual) != len(expected):
         return False
-    return any(
-        all(
-            call["name"] == reference["name"]
+    # fits[i]: the expected calls that the predicted call i can stand for
+    fits = [
+        [
+            j
+            for j, reference in enumerate(expected)
+            if call["name"] == reference["name"]
             and arguments_match(call["arguments"], reference["arguments"], strict)
-            for call, reference in zip(order, expected)
-        )
-        for order in permutations(actual)
-    )
+        ]
+        for call in actual
+    ]
+    owner: dict[int, int] = {}  # expected call -> the predicted call paired with it
+
+    def pair(i: int, tried: set[int]) -> bool:
+        for j in fits[i]:
+            if j in tried:
+                continue
+            tried.add(j)
+            if j not in owner or pair(owner[j], tried):
+                owner[j] = i
+                return True
+        return False
+
+    return all(pair(i, set()) for i in range(len(actual)))
 
 
 def expected_calls(message: dict[str, Any]) -> list[dict[str, Any]]:
