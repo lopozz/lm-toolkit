@@ -88,7 +88,7 @@ from sentence_transformers.sparse_encoder.modules import (
 from lm_toolkit.tasks.retrieval import CUSTOM_TASKS
 
 
-class LlamaServerEncoder(AbsEncoder):
+class LlamaCppServerEncoder(AbsEncoder):
     """MTEB dense encoder backed by a running `llama-server` (e.g. a GGUF model).
 
     The server must run with `--embedding --pooling mean` (see the module
@@ -444,7 +444,7 @@ def main():
         model_name = model.mteb_model_meta.name
     elif args.llama_server_url:
         print(f"Using llama-server at {args.llama_server_url} as dense encoder.")
-        model = LlamaServerEncoder(
+        model = LlamaCppServerEncoder(
             model_name, args.llama_server_url, concurrency=args.llama_concurrency
         )
     elif args.inference_free or Path(model_name).is_dir():
