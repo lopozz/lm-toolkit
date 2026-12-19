@@ -3,8 +3,10 @@
 # classes in lm_toolkit/tasks/tool_call/. Scored like AudioFC: pass / fail / pending,
 # with an optional --judge-model for the pending ones (right functions, different
 # arguments).
-tool_call_datasets:
-  - mobile-actions
+dataset: mobile-actions
+
+# The rows to benchmark: eval (the 961 test rows, the default) | train.
+split: eval
 
 # Optional: only run these values of the dataset's `task` (default: all). Overridden
 # by --tasks.

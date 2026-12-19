@@ -4,13 +4,13 @@ A training dataset knows how to load its (train, validation) rows, how to turn a
 into the text the SFT trainer reads, and which extra metrics to compute during the
 run (`callbacks`). Which one a run uses is chosen by name (`TRAIN_DATASETS`, in
 `lm_toolkit.train`) in the training config or with `--dataset`, like the benchmark's
-datasets are chosen with `tool_call_datasets`.
+datasets are chosen with `dataset` in their config.
 
 `HFChatDataset` covers any Hugging Face dataset of chats (a `messages` column) or of
 plain text, and reports only the validation loss. A dataset with its own notion of
-correct (e.g. `MobileActionsTrain`, whose answers are tool calls) subclasses
-`AbsTrainDataset` and returns metric callbacks, which the script logs next to the
-loss and lets a search optimize.
+correct (the tool-calling datasets, whose answers are tool calls) is a benchmark class
+(`lm_toolkit.tasks.tool_call`) that also has the training methods and returns metric
+callbacks, which the script logs next to the loss and lets a search optimize.
 """
 
 from abc import ABC, abstractmethod
@@ -39,6 +39,10 @@ class AbsTrainDataset(ABC):
         """Add the `text` column the trainer reads. The other columns stay: the
         metric callbacks need them."""
         return chat_template_text(dataset, tokenizer)
+
+    def describe(self, train: Dataset, val: Dataset) -> dict[str, Any]:
+        """What a run trained and evaluated on, for a file in the run folder."""
+        return {"train_rows": len(train), "evaluation_rows": len(val)}
 
     def callbacks(
         self,

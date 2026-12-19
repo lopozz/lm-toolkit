@@ -1,17 +1,19 @@
+from lm_toolkit.tasks.tool_call import MobileActions, XLam
 from lm_toolkit.train.datasets import AbsTrainDataset, HFChatDataset
-from lm_toolkit.train.mobile_actions import MobileActionsTrain
-from lm_toolkit.train.xlam import XLamTrain
 
 # Training datasets keyed by name, so configs can select them by name through
-# `dataset: {name: ...}` (see scripts/train/unsloth_lora_finetune.py).
+# `dataset: {name: ...}` (see scripts/train/unsloth_lora_finetune.py). A tool-calling
+# dataset is one class for the benchmark and the training, registered by its benchmark name.
 TRAIN_DATASETS = {
-    dataset.name: dataset for dataset in (HFChatDataset, MobileActionsTrain, XLamTrain)
+    HFChatDataset.name: HFChatDataset,
+    MobileActions.metadata.name: MobileActions,
+    XLam.metadata.name: XLam,
 }
 
 __all__ = [
     "AbsTrainDataset",
     "HFChatDataset",
-    "MobileActionsTrain",
+    "MobileActions",
     "TRAIN_DATASETS",
-    "XLamTrain",
+    "XLam",
 ]

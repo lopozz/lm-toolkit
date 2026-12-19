@@ -1,0 +1,22 @@
+# Salesforce's xLAM function-calling 60k (https://huggingface.co/datasets/Salesforce/xlam-function-calling-60k):
+# 60,000 single-turn requests, one to eight tools offered on each, one call (single_call)
+# or several (parallel_calls). The dataset has no split, so this file defines it, for the
+# benchmark and for the training alike (configs/train/functiongemma_xlam.yaml reads it).
+dataset: xlam
+
+# The test rows: 1/30 of the 60,000 = 2,000, chosen by a fixed hash of the requests
+# (same query, same side) inside groups of equal number of calls and tools.
+# 0 means no test rows: train on everything, benchmark with `split: all`.
+test_fraction: 0.03333333333333333
+split_seed: 0
+# The fingerprint of the test ids. If the settings above or the dataset revision ever
+# give other rows, the run stops. Remove the line to skip the check.
+test_digest: 23829c922e7b2c6d7667951df36cdda484c1e88531c7eda917f9e06d96135c96
+# The rows to benchmark: test | train | all.
+split: test
+
+# Optional: only run these values of the dataset's `task` (default: all). Overridden
+# by --tasks.
+#   single_call, parallel_calls
+# tasks:
+#   - single_call

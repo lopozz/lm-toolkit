@@ -5,10 +5,23 @@ map, Wi-Fi settings), with one to three expected calls each (parallel calls). Th
 dataset has no scorer of its own, so it is scored like AudioFC (see
 `reference_calls.py` for the statuses and the summary). The judge prompt here is our own,
 not Liquid's, so judged scores are not comparable with the AudioFC leaderboard.
+
+The dataset file holds two kinds of rows, told apart by `metadata`: `train` (8,693) and
+`eval` (961). The benchmark runs on the `eval` rows (`split`, the default); the same
+class is the training dataset (`TRAIN_DATASETS["mobile-actions"]`) and trains on the
+`train` rows only, so training never sees the `eval` rows: `validation_size` rows of the
+training ones are the evaluation set of the run, and the `eval` rows are the test, to be
+used once at the end. Besides the validation loss, the training reports the benchmark's
+judge-free scores (`name_accuracy`, `lenient_accuracy`, `strict_accuracy`) of calls
+generated for the validation rows and for a few training rows, with
+`ToolCallEvalCallback`. `tool_call_parser` names the parser of the model's call format
+(`lm_toolkit.tasks.tool_call.parsers`).
 """
 
 import json
 from typing import Any
+
+from datasets import Dataset, load_dataset
 
 from lm_toolkit.tasks.tool_call.base import ToolCallMetadata
 from lm_toolkit.tasks.tool_call.reference_calls import ReferenceCallsDataset
@@ -65,6 +78,29 @@ class MobileActions(ReferenceCallsDataset):
     uses_model_system_prompt = False
     judge_prompt = JUDGE_PROMPT
 
+    def __init__(
+        self,
+        num_tools: int | None = None,
+        tasks: list[str] | None = None,
+        split: str = "eval",
+        validation_size: int = 400,
+        tool_call_parser: str = "functiongemma",
+    ):
+        """Benchmark: `split` is the kind of rows to run, `eval` (the test) or `train`.
+        Training: `validation_size` training rows are the evaluation set of the run;
+        `tool_call_parser` reads the calls the model generates for the metrics."""
+        if split not in ("eval", "train"):
+            raise ValueError(f"split must be 'eval' or 'train', not {split!r}")
+        super().__init__(num_tools=num_tools, tasks=tasks)
+        self.split = split
+        self.validation_size = validation_size
+        self.tool_call_parser = tool_call_parser
+
+    @property
+    def run_name(self) -> str:
+        name = self.metadata.name + ("" if self.split == "eval" else f"-{self.split}")
+        return f"{name}-{self.num_tools or 'all'}tools"
+
     def _load_rows(self) -> list[dict[str, Any]]:
         from huggingface_hub import hf_hub_download
 
@@ -78,7 +114,7 @@ class MobileActions(ReferenceCallsDataset):
         rows = []
         with open(path, encoding="utf-8") as source:
             samples = [json.loads(line) for line in source]
-        samples = [s for s in samples if s["metadata"] == self.metadata.split]
+        samples = [s for s in samples if s["metadata"] == self.split]
 
         for index, sample in enumerate(samples):
             developer, user, assistant = sample["messages"]
@@ -101,3 +137,43 @@ class MobileActions(ReferenceCallsDataset):
                 }
             )
         return rows
+
+    # The training ----------------------------------------------------------------
+
+    def splits(self) -> tuple[Dataset, Dataset]:
+        """The `train` rows as (train, validation), at the revision the benchmark
+        pins. Rows keep `messages` and `tools`."""
+        source = self.metadata.dataset
+        dataset = load_dataset(
+            source["path"], revision=source["revision"], split="train"
+        )
+        pool = dataset.filter(lambda split: split == "train", input_columns="metadata")
+        return self.hold_out(pool)
+
+    def to_text(self, dataset: Dataset, tokenizer) -> Dataset:
+        from lm_toolkit.train.datasets import chat_template_text
+
+        return chat_template_text(dataset, tokenizer)
+
+    def callbacks(
+        self,
+        trainer,
+        train: Dataset,
+        val: Dataset,
+        eval_size: int,
+        train_eval_size: int,
+    ) -> list[Any]:
+        from lm_toolkit.train.tool_call import ToolCallEvalCallback
+
+        datasets = {}
+        if eval_size and len(val):
+            rows = len(val) if eval_size < 0 else min(eval_size, len(val))
+            datasets["val"] = val.select(range(rows))
+        if train_eval_size and len(train):
+            rows = (
+                len(train) if train_eval_size < 0 else min(train_eval_size, len(train))
+            )
+            datasets["train"] = train.select(range(rows))
+        if not datasets:
+            return []
+        return [ToolCallEvalCallback(trainer, datasets, parser=self.tool_call_parser)]

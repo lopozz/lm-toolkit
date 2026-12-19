@@ -21,6 +21,7 @@ evaluation every 10% of the run); that includes the tracking (`report_to`,
 from pathlib import Path
 from typing import Any
 
+import yaml
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -51,7 +52,30 @@ def compose_config(
         data = OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
     if not isinstance(data, dict):
         raise ValueError(f"expected a configuration mapping in {path}")
-    return data
+    return resolve_dataset(data)
+
+
+def resolve_dataset(data: dict[str, Any]) -> dict[str, Any]:
+    """`dataset: {config: configs/ds/x.yml, ...}`: the dataset, and how its rows are split,
+    come from that benchmark config (the one `evaluate_tool_call.py` reads), so that
+    training and benchmarking use the same rows. The settings of the training config
+    (`train_size`, ...) are added to those of the file, and the result replaces the
+    section: a run's saved `config.yaml` says everything about the rows."""
+    section = data.get("dataset")
+    if not isinstance(section, dict) or "config" not in section:
+        return data
+    file = yaml.safe_load(Path(section["config"]).read_text(encoding="utf-8"))
+    entry = {
+        key: value for key, value in file.items() if key not in ("num_tools", "tasks")
+    }
+    entry["name"] = entry.pop("dataset")
+    own = {key: value for key, value in section.items() if key != "config"}
+    both = sorted(set(entry) & set(own))
+    if both:
+        raise ValueError(
+            f"{both} are set in {section['config']} and in the train config"
+        )
+    return {**data, "dataset": {**entry, **own}}
 
 
 class Section(BaseModel):

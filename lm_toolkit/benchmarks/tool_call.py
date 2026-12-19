@@ -253,6 +253,11 @@ def evaluate_tool_call(
                         "tool_call_parser": tool_call_parser,
                         "max_tokens": max_tokens,
                         "stop": stop,
+                        **(
+                            {"split": split}
+                            if (split := dataset.split_info()) is not None
+                            else {}
+                        ),
                     },
                     "summary": dataset.summarize(records),
                     "rows": records,

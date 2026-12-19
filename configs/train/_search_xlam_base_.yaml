@@ -1,0 +1,16 @@
+# Shared xLAM search setup. Every trial trains one epoch on the same 8,000 training rows
+# (a fixed subset) and is judged by the validation loss: no generation metrics.
+project: functiongemma-xlam-search
+script: scripts/train/unsloth_lora_finetune.py
+train_config: configs/train/functiongemma_xlam.yaml
+objective: eval_loss
+direction: minimize
+
+fixed:
+  dataset.train_size: 8000
+  dataset.validation_size: 500
+  training.num_train_epochs: 1
+  training.eval_steps: 0.5   # 2 evaluations: the last one is the result
+  training.save_strategy: "no"
+  evaluation.eval_size: 0
+  evaluation.train_eval_size: 0

@@ -16,11 +16,18 @@ Unlike Mobile Actions, the dataset carries no system message, so the model confi
 Python-style, and "optional" or a default makes the parameter not required. They are
 converted to JSON schema here.
 
-The dataset has no split, so this module defines one: 10% of the rows are the test
-(`split="test"`, the default), the rest are the training rows (`split="train"`), and
-`split="all"` gives everything. A validation set is not part of it; the training takes
-it from the training rows. The split is fixed (`SPLIT_SEED`), so the evaluation here and
-the training use the same rows:
+The dataset has no split, so this module defines one, from settings that the dataset
+config (configs/ds/xlam.yml) gives to both the benchmark and the training:
+
+  - `test_fraction`: the share of the rows that are the test (0: no test rows);
+  - `split_seed`: the seed of the hash that orders the requests;
+  - `split`: the rows the benchmark runs on, `test` (the default), `train` or `all`;
+  - `test_digest` (optional): the fingerprint the test ids must have, so a change of the
+    settings or of the dataset revision stops the run instead of changing the numbers.
+
+The split is deterministic: nothing in it depends on the order of the file, on Python's
+`random` module or on the machine. Requests are ordered by a SHA-256 hash of their text
+and the seed, and the first ones of each group are the test:
 
   - requests with the same text (ignoring case and spacing) go to the same side, so a
     test request never has a twin in training;
@@ -28,21 +35,23 @@ the training use the same rows:
     calls (1, 2, 3 or more) and the same number of tools offered (1 to 5 or more), so
     the two sides match in those.
 
-The split is deterministic: nothing in it depends on the order of the file, on Python's
-`random` module or on the machine. Requests are ordered by a SHA-256 hash of their text
-and the seed, and the first ones of each group are the test. `TEST_DIGEST` is the
-fingerprint of the test ids; loading raises an error if the split ever comes out
-different (a change of `TEST_FRACTION` or `SPLIT_SEED`, or of the dataset revision), so
-the numbers of two runs are never taken from different test sets.
+The same class is the training dataset (`TRAIN_DATASETS["xlam"]`): the training rows are
+the ones outside the test. There is no validation set: the training evaluates on the
+test rows, or, with `validation_size`, on the first of the training rows (a search that
+must not touch the test). `train_size` keeps only that many training rows (chosen by a
+fixed hash of their id), for quick runs. The results of the benchmark and the folder of
+a training run both record a digest of the rows they used (`split_info`, `describe`).
 
-`size` takes a sample of the rows of the split, for a quick run: the rows with the
-smallest hash of their id and `seed`.
+`size` takes a sample of the rows of the benchmark split, for a quick run: the rows with
+the smallest hash of their id and `seed`.
 """
 
 import hashlib
 import json
 import re
 from typing import Any
+
+from datasets import Dataset
 
 from lm_toolkit.tasks.tool_call.base import ToolCallMetadata
 from lm_toolkit.tasks.tool_call.reference_calls import ReferenceCallsDataset
@@ -116,13 +125,15 @@ def tool_schema(tool: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-TEST_FRACTION = 0.1
-SPLIT_SEED = 0
+DEFAULT_TEST_FRACTION = 1 / 30  # 2,000 of the 60,000 rows
+DEFAULT_SPLIT_SEED = 0
 SPLITS = ("test", "train", "all")
-# The test split of the pinned revision with the two settings above: its rows, and the
-# SHA-256 of its ids (sorted, one per line).
-TEST_ROWS = 6000
-TEST_DIGEST = "0551f9b26252873b3bf113c6b95022268223439afb94a903fb386ff07a4a8b72"
+# The system prompt of `configs/model/functiongemma-270m-it.yml`, which the benchmark gives
+# the model: training uses the same one.
+SYSTEM_PROMPT = (
+    "You are a model that can do function calling with the following functions"
+)
+SUBSET_SEED = 0
 
 
 def fingerprint(text: str, seed: int) -> str:
@@ -130,7 +141,12 @@ def fingerprint(text: str, seed: int) -> str:
     return hashlib.sha256(f"{seed}|{text}".encode()).hexdigest()
 
 
-def test_ids(samples: list[dict[str, Any]]) -> set[int]:
+def rows_digest(ids) -> str:
+    """SHA-256 of some row ids (sorted, one per line): the same rows, the same digest."""
+    return hashlib.sha256("\n".join(map(str, sorted(ids))).encode()).hexdigest()
+
+
+def test_ids(samples: list[dict[str, Any]], fraction: float, seed: int) -> set[int]:
     """The `id` of every sample of the test split."""
     groups: dict[str, list[dict[str, Any]]] = {}
     for sample in samples:
@@ -145,8 +161,8 @@ def test_ids(samples: list[dict[str, Any]]) -> set[int]:
 
     chosen: set[int] = set()
     for stratum in sorted(strata):
-        ordered = sorted(strata[stratum], key=lambda g: fingerprint(g[0], SPLIT_SEED))
-        target = round(sum(len(members) for _, members in ordered) * TEST_FRACTION)
+        ordered = sorted(strata[stratum], key=lambda g: fingerprint(g[0], seed))
+        target = round(sum(len(members) for _, members in ordered) * fraction)
         taken = 0
         for _, members in ordered:
             if taken >= target:
@@ -154,16 +170,6 @@ def test_ids(samples: list[dict[str, Any]]) -> set[int]:
             chosen.update(sample["id"] for sample in members)
             taken += len(members)
     return chosen
-
-
-def check_test_split(ids: set[int]) -> None:
-    digest = hashlib.sha256("\n".join(map(str, sorted(ids))).encode()).hexdigest()
-    if (len(ids), digest) != (TEST_ROWS, TEST_DIGEST):
-        raise RuntimeError(
-            f"The xLAM test split changed: {len(ids)} rows, digest {digest}; expected "
-            f"{TEST_ROWS} rows, {TEST_DIGEST}. Results of earlier runs belong to "
-            "another test set."
-        )
 
 
 class XLam(ReferenceCallsDataset):
@@ -189,49 +195,90 @@ class XLam(ReferenceCallsDataset):
         split: str = "test",
         size: int | None = None,
         seed: int = 0,
+        test_fraction: float = DEFAULT_TEST_FRACTION,
+        split_seed: int = DEFAULT_SPLIT_SEED,
+        test_digest: str | None = None,
+        system_prompt: str = SYSTEM_PROMPT,
+        train_size: int | None = None,
+        validation_size: int | None = None,
+        tool_call_parser: str = "functiongemma",
     ):
-        """`split`: `test`, `train` or `all`. `size`: rows of a fixed-seed sample of
-        the split (seed `seed`), `None` for all of them. `num_tools` is ignored: each
-        request brings its own tools."""
+        """The split: `test_fraction`, `split_seed` and `test_digest` (see the module).
+        Benchmark: `split` is `test`, `train` or `all`; `size` takes a sample of that
+        many rows (seed `seed`); `num_tools` is ignored, each request brings its own
+        tools. Training: `train_size` keeps that many training rows, `validation_size`
+        takes the evaluation rows from the training ones instead of the test."""
         if split not in SPLITS:
             raise ValueError(f"split must be one of {SPLITS}, not {split!r}")
+        if not 0 <= test_fraction < 1:
+            raise ValueError(f"test_fraction must be in [0, 1), not {test_fraction}")
         super().__init__(num_tools=None, tasks=tasks)
+        self.validation_size = validation_size or 0
         self.split = split
         self.size = size
         self.seed = seed
+        self.test_fraction = test_fraction
+        self.split_seed = split_seed
+        self.test_digest = test_digest
+        self.system_prompt = system_prompt
+        self.train_size = train_size
+        self.carve_validation = validation_size is not None
+        self.tool_call_parser = tool_call_parser
+        self._samples: list[dict[str, Any]] | None = None
+        self._test: set[int] | None = None
 
     @property
     def run_name(self) -> str:
         sample = "all" if self.size is None else f"{self.size}-seed{self.seed}"
-        return f"{self.metadata.name}-{self.split}-{sample}"
-
-    def _load_rows(self) -> list[dict[str, Any]]:
-        from huggingface_hub import hf_hub_download
-
-        path = hf_hub_download(
-            self.metadata.dataset["path"],
-            self.metadata.dataset["file"],
-            repo_type="dataset",
-            revision=self.metadata.dataset["revision"],
+        if self.split == "all":
+            return f"{self.metadata.name}-all-{sample}"
+        return (
+            f"{self.metadata.name}-{self.split}-{round(self.test_fraction, 4):g}"
+            f"-s{self.split_seed}-{sample}"
         )
-        with open(path, encoding="utf-8") as source:
-            samples = json.load(source)
 
-        if self.split != "all":
-            held_out = test_ids(samples)
-            check_test_split(held_out)
-            samples = [
-                sample
-                for sample in samples
-                if (sample["id"] in held_out) == (self.split == "test")
-            ]
+    # The split ------------------------------------------------------------------
 
-        if self.size is not None and self.size < len(samples):
-            samples = sorted(
-                samples, key=lambda sample: fingerprint(str(sample["id"]), self.seed)
-            )[: self.size]
-            samples.sort(key=lambda sample: sample["id"])
+    def _read(self) -> list[dict[str, Any]]:
+        if self._samples is None:
+            from huggingface_hub import hf_hub_download
 
+            path = hf_hub_download(
+                self.metadata.dataset["path"],
+                self.metadata.dataset["file"],
+                repo_type="dataset",
+                revision=self.metadata.dataset["revision"],
+            )
+            with open(path, encoding="utf-8") as source:
+                self._samples = json.load(source)
+        return self._samples
+
+    def _test_ids(self) -> set[int]:
+        if self._test is None:
+            ids = test_ids(self._read(), self.test_fraction, self.split_seed)
+            digest = rows_digest(ids)
+            if self.test_digest and digest != self.test_digest:
+                raise RuntimeError(
+                    f"The xLAM test split changed: {len(ids)} rows, digest {digest}; "
+                    f"the config expects {self.test_digest}. Results of earlier runs "
+                    "belong to another test set."
+                )
+            self._test = ids
+        return self._test
+
+    def _select(self, split: str) -> list[dict[str, Any]]:
+        samples = self._read()
+        if split == "all":
+            return samples
+        held_out = self._test_ids()
+        return [
+            sample
+            for sample in samples
+            if (sample["id"] in held_out) == (split == "test")
+        ]
+
+    @staticmethod
+    def _convert(samples: list[dict[str, Any]]) -> list[dict[str, Any]]:
         rows = []
         for sample in samples:
             expected = json.loads(sample["answers"])
@@ -246,3 +293,136 @@ class XLam(ReferenceCallsDataset):
                 }
             )
         return rows
+
+    def split_info(self) -> dict[str, Any]:
+        """The split and the rows this run used, for the results' metadata."""
+        info = {
+            "split": self.split,
+            "test_fraction": self.test_fraction,
+            "split_seed": self.split_seed,
+            "dataset_revision": self.metadata.dataset["revision"],
+            "evaluated_rows": len(self.rows),
+            "evaluated_digest": rows_digest(row["id"] for row in self.rows),
+        }
+        if self.split != "all":
+            ids = self._test_ids()
+            info |= {"test_rows": len(ids), "test_digest": rows_digest(ids)}
+        return info
+
+    # The benchmark ---------------------------------------------------------------
+
+    def _load_rows(self) -> list[dict[str, Any]]:
+        if self.split == "test" and not self._test_ids():
+            raise ValueError("test_fraction is 0: there are no test rows (split: all)")
+        samples = self._select(self.split)
+        if self.size is not None and self.size < len(samples):
+            samples = sorted(
+                samples, key=lambda sample: fingerprint(str(sample["id"]), self.seed)
+            )[: self.size]
+            samples.sort(key=lambda sample: sample["id"])
+        return self._convert(samples)
+
+    # The training ----------------------------------------------------------------
+
+    def _pool(self, split: str) -> Dataset:
+        """The rows of a split as a Dataset. The tools and the calls are kept as JSON
+        text: every request has its own tools, with thousands of different parameter
+        names, which a Hugging Face dataset can't store as nested columns."""
+        return Dataset.from_list(
+            [
+                {
+                    "id": row["id"],
+                    "query": row["messages"][0]["content"],
+                    "tools": json.dumps(row["tools"]),
+                    "calls": json.dumps(row["expected_calls"]),
+                }
+                for row in self._convert(self._select(split))
+            ]
+        )
+
+    def splits(self) -> tuple[Dataset, Dataset]:
+        train = self._pool("train")
+        if self.carve_validation:
+            train, val = self.hold_out(train)
+        elif self._test_ids():
+            val = self._pool("test")
+        else:
+            val = train.select(range(0))
+            print(
+                "xLAM: test_fraction is 0 and no validation_size: no evaluation rows "
+                "(set training.eval_strategy: 'no')"
+            )
+        if self.train_size is not None and self.train_size < len(train):
+            order = sorted(
+                range(len(train)),
+                key=lambda i: fingerprint(train[i]["id"], SUBSET_SEED),
+            )
+            train = train.select(sorted(order[: self.train_size]))
+        return train, val
+
+    def describe(self, train: Dataset, val: Dataset) -> dict[str, Any]:
+        return {
+            "train": {"rows": len(train), "digest": rows_digest(train["id"])},
+            "evaluation": {"rows": len(val), "digest": rows_digest(val["id"])},
+            "test_fraction": self.test_fraction,
+            "split_seed": self.split_seed,
+            "evaluation_rows_are": "validation_size rows of the training split"
+            if self.carve_validation
+            else "the test split",
+        }
+
+    def messages(self, row: dict) -> list[dict]:
+        """The prompt of a row and, last, the calls the model must write."""
+        return [
+            {"role": "system", "content": self.system_prompt},
+            {"role": "user", "content": row["query"]},
+            {
+                "role": "assistant",
+                "tool_calls": [
+                    {"type": "function", "function": call}
+                    for call in json.loads(row["calls"])
+                ],
+            },
+        ]
+
+    def callbacks(
+        self,
+        trainer,
+        train: Dataset,
+        val: Dataset,
+        eval_size: int,
+        train_eval_size: int,
+    ) -> list[Any]:
+        from lm_toolkit.train.tool_call import ToolCallEvalCallback
+
+        datasets = {}
+        for name, rows, size in (
+            ("val", val, eval_size),
+            ("train", train, train_eval_size),
+        ):
+            if size and len(rows):
+                count = len(rows) if size < 0 else min(size, len(rows))
+                # Plain lists: the tools of each row have their own schema.
+                datasets[name] = [
+                    {
+                        "messages": self.messages(rows[i]),
+                        "tools": json.loads(rows[i]["tools"]),
+                    }
+                    for i in range(count)
+                ]
+        if not datasets:
+            return []
+        return [ToolCallEvalCallback(trainer, datasets, parser=self.tool_call_parser)]
+
+    def to_text(self, dataset: Dataset, tokenizer) -> Dataset:
+        def render(row):
+            return {
+                "text": tokenizer.apply_chat_template(
+                    self.messages(row),
+                    tools=json.loads(row["tools"]),
+                    tokenize=False,
+                    add_generation_prompt=False,
+                )
+            }
+
+        return dataset.map(render)

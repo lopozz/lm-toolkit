@@ -1,7 +1,6 @@
 # AudioFC (https://huggingface.co/datasets/LiquidAI/audio-fc) evaluated from the
 # text transcripts in `turns`. Datasets are classes in lm_toolkit/tasks/tool_call/.
-tool_call_datasets:
-  - audio-fc-text
+dataset: audio-fc-text
 
 # Candidate tools per scenario, for datasets with preset tool sets: 5, 10, 15 or
 # 20 (the leaderboard uses 20). Omit to offer all the tools of a scenario.

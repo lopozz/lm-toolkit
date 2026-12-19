@@ -35,6 +35,7 @@ from unsloth.chat_templates import get_chat_template, train_on_responses_only
 
 import argparse
 import dataclasses
+import json
 import math
 import time
 
@@ -96,6 +97,7 @@ def main() -> None:
     print(f"Model loaded in {time.perf_counter() - started:.0f}s")
 
     train, val = dataset.splits()
+    rows = dataset.describe(train, val)
     print(f"Rows loaded after {time.perf_counter() - started:.0f}s")
     train_text, val_text = (
         dataset.to_text(train, tokenizer),
@@ -151,6 +153,10 @@ def main() -> None:
     Path(training.output_dir).mkdir(parents=True, exist_ok=True)
     (Path(training.output_dir) / "config.yaml").write_text(
         yaml.safe_dump(composed, sort_keys=False)
+    )
+    # Which rows the model was trained and evaluated on (counts, digests of the ids).
+    (Path(training.output_dir) / "rows.json").write_text(
+        json.dumps(rows, indent=2) + "\n"
     )
 
     trainer.train()

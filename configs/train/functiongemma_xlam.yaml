@@ -1,0 +1,56 @@
+model: unsloth/functiongemma-270m-it
+max_seq_length: 4096
+load_in_4bit: false   # true for QLoRA (4-bit weights, about a quarter of the memory)
+
+train_on_responses_only: true
+
+dataset:
+  # The dataset and its split (test rows, seed) are defined once, in the benchmark's config.
+  config: configs/ds/xlam.yml
+  # No validation set: the evaluations run on the test rows of that split.
+  train_size: null        # keep only this many training rows (a fixed subset), for quick runs
+  validation_size: null   # N: evaluate on the first N training rows instead (searches)
+
+lora:
+  r: 64
+  lora_alpha_ratio: 1
+  lora_dropout: 0.0
+  target_modules: [q_proj, k_proj, v_proj, o_proj, gate_proj, up_proj, down_proj]
+
+training:
+  # Training duration and batch size
+  num_train_epochs: 3
+  per_device_train_batch_size: 16   # effective batch = this x gradient_accumulation_steps
+  gradient_accumulation_steps: 1
+
+  # Optimizer and learning-rate schedule
+  optim: adamw_8bit
+  learning_rate: 1.0e-4   # best of the xlam searches (5e-5 to 2e-4 are within noise)
+  warmup_steps: 0.09   # below 1: a ratio of the steps
+  weight_decay: 0.03
+  lr_scheduler_type: linear
+
+  # Reproducibility
+  seed: 3407
+
+  # Validation frequency
+  eval_strategy: steps
+  eval_steps: 0.0667   # below 1: a ratio of the steps of the run: 15 evaluations, 5 per epoch
+
+  # Checkpoint selection and storage: one folder per run, named by the start time.
+  output_dir: outputs/trainer_output/${now:%Y-%m-%d_%H-%M-%S}
+  save_strategy: best   # the adapter is saved only when the metric improves; `no`: nothing
+  metric_for_best_model: eval_loss   # no generation metrics for this dataset yet
+  save_total_limit: 1
+  save_only_model: true   # no optimizer state: smaller, but the run can't be resumed
+
+  # Logging and experiment tracking
+  logging_steps: 10
+  skip_memory_metrics: false   # adds the peak GPU memory to the final metrics
+  report_to: trackio    # none to disable
+  project: functiongemma-xlam
+
+evaluation:
+  eval_size: -1   # every validation row
+  train_eval_size: 0
+  early_stopping_patience: 3   # on training.metric_for_best_model (eval_loss)

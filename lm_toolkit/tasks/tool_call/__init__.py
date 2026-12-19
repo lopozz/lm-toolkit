@@ -8,7 +8,7 @@ from lm_toolkit.tasks.tool_call.base import (
 )
 
 # Tool-calling datasets keyed by name, so configs can select them by name through
-# `tool_call_datasets`.
+# `dataset`.
 TOOL_CALL_DATASETS = {
     dataset.metadata.name: dataset for dataset in (AudioFCText, MobileActions, XLam)
 }

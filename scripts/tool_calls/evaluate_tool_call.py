@@ -158,20 +158,24 @@ def build_datasets(
     with config_path.open("r", encoding="utf-8") as f:
         config = yaml.safe_load(f)
 
-    names = config["tool_call_datasets"]
-    unknown = set(names) - TOOL_CALL_DATASETS.keys()
-    if unknown:
+    # `dataset` is the name of the class; the other keys are its parameters.
+    name = config["dataset"]
+    if name not in TOOL_CALL_DATASETS:
         raise ValueError(
-            f"Unknown tool_call_datasets {sorted(unknown)}; "
-            f"available: {sorted(TOOL_CALL_DATASETS)}"
+            f"Unknown dataset {name!r}; available: {sorted(TOOL_CALL_DATASETS)}"
         )
+    parameters = {
+        key: value
+        for key, value in config.items()
+        if key not in ("dataset", "num_tools", "tasks")
+    }
 
     return [
         TOOL_CALL_DATASETS[name](
             num_tools=num_tools or config.get("num_tools"),
             tasks=tasks or config.get("tasks"),
+            **parameters,
         )
-        for name in names
     ]
 
 
