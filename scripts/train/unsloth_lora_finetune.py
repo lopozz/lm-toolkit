@@ -70,7 +70,8 @@ def main() -> None:
     composed = compose_config(args.config_path, args.overrides)
     config = TrainConfig.model_validate(composed)
     run_name = config.training.run_name  # None: the tracker names the run
-    dataset = TRAIN_DATASETS[config.dataset.name](**config.dataset.params)
+    dataset_class = TRAIN_DATASETS[config.dataset.name]
+    dataset = dataset_class(**config.dataset_parameters(dataset_class))
 
     model, tokenizer = FastLanguageModel.from_pretrained(
         model_name=config.model,

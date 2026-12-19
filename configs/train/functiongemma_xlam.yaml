@@ -1,4 +1,6 @@
-model: unsloth/functiongemma-270m-it
+# The model, its system prompt and its call parser: the ones the benchmark uses. A key set
+# here (`model:`, `system_prompt:`) wins over the file.
+model_config: configs/model/functiongemma-270m-it.yml
 max_seq_length: 4096
 load_in_4bit: false   # true for QLoRA (4-bit weights, about a quarter of the memory)
 

@@ -128,11 +128,6 @@ def tool_schema(tool: dict[str, Any]) -> dict[str, Any]:
 DEFAULT_TEST_FRACTION = 1 / 30  # 2,000 of the 60,000 rows
 DEFAULT_SPLIT_SEED = 0
 SPLITS = ("test", "train", "all")
-# The system prompt of `configs/model/functiongemma-270m-it.yml`, which the benchmark gives
-# the model: training uses the same one.
-SYSTEM_PROMPT = (
-    "You are a model that can do function calling with the following functions"
-)
 SUBSET_SEED = 0
 
 
@@ -198,7 +193,7 @@ class XLam(ReferenceCallsDataset):
         test_fraction: float = DEFAULT_TEST_FRACTION,
         split_seed: int = DEFAULT_SPLIT_SEED,
         test_digest: str | None = None,
-        system_prompt: str = SYSTEM_PROMPT,
+        system_prompt: str | None = None,
         train_size: int | None = None,
         validation_size: int | None = None,
         tool_call_parser: str = "functiongemma",
@@ -373,8 +368,12 @@ class XLam(ReferenceCallsDataset):
 
     def messages(self, row: dict) -> list[dict]:
         """The prompt of a row and, last, the calls the model must write."""
-        return [
-            {"role": "system", "content": self.system_prompt},
+        system = (
+            [{"role": "system", "content": self.system_prompt}]
+            if self.system_prompt
+            else []
+        )
+        return system + [
             {"role": "user", "content": row["query"]},
             {
                 "role": "assistant",

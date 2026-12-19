@@ -1,4 +1,4 @@
-model: google/functiongemma-270m-it
+model: unsloth/functiongemma-270m-it
 
 # Trigger phrase FunctionGemma was trained with: the chat template places it at
 # the start of the `developer` turn, right before the function declarations.

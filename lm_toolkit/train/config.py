@@ -52,7 +52,24 @@ def compose_config(
         data = OmegaConf.to_container(config, resolve=True, throw_on_missing=True)
     if not isinstance(data, dict):
         raise ValueError(f"expected a configuration mapping in {path}")
-    return resolve_dataset(data)
+    return resolve_model(resolve_dataset(data))
+
+
+def resolve_model(data: dict[str, Any]) -> dict[str, Any]:
+    """`model_config: configs/model/x.yml`: the model, its `system_prompt` and its
+    `tool_call_parser` are the ones the benchmark uses (that file, read by
+    `evaluate_tool_call.py`), so that training and benchmarking use the same model and
+    format. A key set in the training config itself wins over the file."""
+    path = data.pop("model_config", None)
+    if path is None:
+        return data
+    file = yaml.safe_load(Path(path).read_text(encoding="utf-8"))
+    shared = {
+        key: file[key]
+        for key in ("model", "system_prompt", "tool_call_parser")
+        if key in file
+    }
+    return {**shared, **data}
 
 
 def resolve_dataset(data: dict[str, Any]) -> dict[str, Any]:
@@ -142,8 +159,21 @@ class DatasetConfig(BaseModel):
 
 
 class TrainConfig(Section):
-    model: str = Field(description="Hugging Face id or local path of the model.")
+    model: str = Field(
+        description="Hugging Face id or local path of the model. From `model_config` "
+        "unless set here."
+    )
     dataset: DatasetConfig
+    system_prompt: str | None = Field(
+        None,
+        description="The system message of a dataset that uses the model's (the "
+        "benchmark's `uses_model_system_prompt`). From `model_config` unless set here.",
+    )
+    tool_call_parser: str | None = Field(
+        None,
+        description="Parser of the calls the model writes, for the generation metrics "
+        "(lm_toolkit/tasks/tool_call/parsers.py). From `model_config` unless set here.",
+    )
     max_seq_length: int = Field(4096, ge=1)
     load_in_4bit: bool = Field(
         False, description="QLoRA: 4-bit weights, about a quarter of the memory."
@@ -160,6 +190,19 @@ class TrainConfig(Section):
     lora: LoraConfig = Field(default_factory=LoraConfig)
     training: SFTConfig = Field(default_factory=SFTConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+
+    def dataset_parameters(self, dataset_class) -> dict[str, Any]:
+        """The parameters of the dataset class: those of the `dataset` section, and the
+        model's prompt and parser when it is a tool-calling dataset that takes them."""
+        from lm_toolkit.tasks.tool_call import AbsToolCallDataset
+
+        parameters = dict(self.dataset.params)
+        if issubclass(dataset_class, AbsToolCallDataset):
+            if self.tool_call_parser:
+                parameters.setdefault("tool_call_parser", self.tool_call_parser)
+            if self.system_prompt and dataset_class.uses_model_system_prompt:
+                parameters.setdefault("system_prompt", self.system_prompt)
+        return parameters
 
     @field_validator("training", mode="before")
     @classmethod

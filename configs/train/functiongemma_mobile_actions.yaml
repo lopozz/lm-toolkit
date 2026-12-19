@@ -1,4 +1,4 @@
-model: unsloth/functiongemma-270m-it
+model_config: configs/model/functiongemma-270m-it.yml
 max_seq_length: 4096
 load_in_4bit: false   # true for QLoRA (4-bit weights, about a quarter of the memory)
 
@@ -7,7 +7,6 @@ train_on_responses_only: true
 dataset:
   config: configs/ds/mobile-actions.yml   # the dataset, also the one the benchmark runs
   validation_size: 400   # evaluation rows taken from the training rows (the `eval` rows are the test)
-  tool_call_parser: functiongemma  # lm_toolkit/tasks/tool_call/parsers.py
 
 lora:
   r: 64
