@@ -1,0 +1,123 @@
+"""Shared, evaluation-only interface for Universal Dependencies POS tasks."""
+
+from collections.abc import Sequence
+from typing import ClassVar, Literal
+
+from datasets import Dataset, load_dataset
+from mteb.abstasks.task_metadata import TaskMetadata
+from sklearn.metrics import accuracy_score
+
+
+UPOS_LABELS = (
+    "ADJ",
+    "ADP",
+    "ADV",
+    "AUX",
+    "CCONJ",
+    "DET",
+    "INTJ",
+    "NOUN",
+    "NUM",
+    "PART",
+    "PRON",
+    "PROPN",
+    "PUNCT",
+    "SCONJ",
+    "SYM",
+    "VERB",
+    "X",
+)
+UD_PATH = "universal-dependencies/universal_dependencies"
+UD_REVISION = "cbd383da6c09e4d79342b531a3abf92ba8f1ca47"
+
+
+class TokenClassificationMetadata(TaskMetadata):
+    """Extend MTEB metadata with our locally evaluated token-classification type.
+
+    MTEB does not define this type or its evaluator. All other fields retain
+    MTEB's schema and validation; this does not register a task with MTEB.
+    """
+
+    type: Literal["TokenClassification"] = "TokenClassification"
+
+    @property
+    def simplified_task_type(self) -> Literal["classification"]:
+        return "classification"
+
+
+class UniversalDependenciesPOS:
+    """Loads one pinned treebank/split and scores one UPOS prediction per word.
+
+    Parquet stores syntactic words in `tokens` and multiword-token/empty-node
+    records separately. Only words and their `upos` labels enter evaluation.
+    Accuracy is micro-averaged over all words, including punctuation, on [0, 1].
+    """
+
+    metadata: ClassVar[TaskMetadata]
+    labels: ClassVar[tuple[str, ...]] = UPOS_LABELS
+
+    def __init__(self, split: str = "test"):
+        if split not in self.metadata.eval_splits:
+            raise ValueError(f"Unsupported split {split!r} for {self.metadata.name}")
+        self.split = split
+        self.dataset: Dataset | None = None
+        self.data_loaded = False
+
+    @property
+    def data_file(self) -> str:
+        source = self.metadata.dataset
+        return (
+            f"hf://datasets/{source['path']}@{source['revision']}/"
+            f"parquet/{source['name']}/{self.split}.parquet"
+        )
+
+    def load_data(self) -> None:
+        if self.data_loaded:
+            return
+        # Explicit data_files avoids preparing other configurations or splits.
+        dataset = load_dataset(
+            "parquet", data_files={self.split: self.data_file}, split=self.split
+        )
+        self.dataset = self.normalize(dataset)
+        self.data_loaded = True
+
+    def normalize(self, dataset: Dataset) -> Dataset:
+        required = {"sent_id", "tokens", "upos"}
+        if missing := required - set(dataset.column_names):
+            raise ValueError(f"Missing columns: {sorted(missing)}")
+        dataset = dataset.select_columns(["sent_id", "tokens", "upos"])
+        for row in dataset:
+            tokens, labels = row["tokens"], row["upos"]
+            if not tokens or len(tokens) != len(labels):
+                raise ValueError(f"Unaligned or empty sentence {row['sent_id']}")
+            if any(not isinstance(token, str) or not token for token in tokens):
+                raise ValueError(f"Invalid tokens in sentence {row['sent_id']}")
+            if unknown := set(labels) - set(self.labels):
+                raise ValueError(f"Invalid UPOS labels in {row['sent_id']}: {unknown}")
+        return dataset.rename_columns({"sent_id": "id", "upos": "labels"})
+
+    def score(self, predictions: Sequence[Sequence[str]]) -> dict[str, float | int]:
+        if self.dataset is None:
+            raise ValueError("Load the task data before scoring")
+        if len(predictions) != len(self.dataset):
+            raise ValueError("Expected one prediction sequence per sentence")
+        gold_labels = []
+        predicted_labels = []
+        for row, predicted in zip(self.dataset, predictions, strict=True):
+            gold = row["labels"]
+            if len(predicted) != len(gold):
+                raise ValueError(f"Expected one label per word in sentence {row['id']}")
+            if set(predicted) - set(self.labels):
+                raise ValueError(f"Predictions must use UPOS names for {row['id']}")
+            gold_labels.extend(gold)
+            predicted_labels.extend(predicted)
+        total = len(gold_labels)
+        if not total:
+            raise ValueError("Cannot score an empty dataset")
+        return {
+            "accuracy": float(accuracy_score(gold_labels, predicted_labels)),
+            "correct": int(
+                accuracy_score(gold_labels, predicted_labels, normalize=False)
+            ),
+            "total": total,
+        }

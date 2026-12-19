@@ -1,0 +1,7 @@
+# Each named benchmark is scored separately; dataset revisions live in metadata.
+tasks:
+  - ISDT
+  - PoSTWITA
+languages:
+  - ita
+split: test
