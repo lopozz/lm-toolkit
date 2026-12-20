@@ -1,0 +1,16 @@
+languages:
+  - eng
+
+modalities:
+  - audio
+
+# only tasks whose inputs are all audio (no text, image or video)
+exclusive_modality_filter: true
+
+task_types:
+  - AudioClassification
+  - AudioMultilabelClassification
+  - AudioPairClassification
+  - AudioClustering
+  - AudioReranking
+  - Any2AnyRetrieval
