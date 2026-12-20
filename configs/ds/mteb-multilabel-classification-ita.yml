@@ -1,0 +1,12 @@
+languages:
+  - ita
+
+modalities:
+  - text
+
+task_types:
+  - MultilabelClassification
+
+excluded_tasks:
+  # italian_but_non_relevant
+  - MultiEURLEXMultilabelClassification.v2

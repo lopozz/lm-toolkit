@@ -1,0 +1,3 @@
+model: dbmdz/bert-base-italian-xxl-uncased
+encode_kwargs:
+  batch_size: 16

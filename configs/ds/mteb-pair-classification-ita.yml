@@ -1,0 +1,11 @@
+languages:
+  - ita
+
+modalities:
+  - text
+
+task_types:
+  - PairClassification
+
+excluded_tasks:
+  - XStance

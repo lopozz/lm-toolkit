@@ -1,0 +1,8 @@
+languages:
+  - ita
+
+modalities:
+  - text
+
+task_types:
+  - STS

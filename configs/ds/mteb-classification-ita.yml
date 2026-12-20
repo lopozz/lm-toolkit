@@ -1,0 +1,16 @@
+languages:
+  - ita
+
+modalities:
+  - text
+
+task_types:
+  - Classification
+
+excluded_tasks:
+  - SwissJudgementClassification
+  # causing_errors
+  - ItaCaseholdClassification
+  # italian_but_non_relevant
+  - DadoEvalCoarseClassification
+  - SIB200Classification.v3
