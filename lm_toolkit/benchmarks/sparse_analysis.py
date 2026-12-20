@@ -10,7 +10,7 @@ import pandas as pd
 from typing import Any
 from pathlib import Path
 from rich.progress import track
-from dataclasses import dataclass
+from pydantic import BaseModel, ConfigDict
 from collections import defaultdict
 from sentence_transformers import SparseEncoder
 
@@ -56,8 +56,9 @@ FIXED_LENGTH_BUCKETS: tuple[tuple[str, int, int | None], ...] = (
 Expansion = list[dict[int, Any]]
 
 
-@dataclass(frozen=True)
-class RetrievalTask:
+class RetrievalTask(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
     task_name: str
     language: str = "it"
     split: str = "test"
@@ -388,7 +389,7 @@ def summarize_overall(frame: pd.DataFrame) -> pd.DataFrame:
     Covers only stats that require encoding text through the sparse encoder
     (active_dims, expansion, sparsity, ...). Token-length/vocab-size/
     truncation-rate stats don't need encoding at all -- see
-    scripts/splade/analyze_dataset_stats.py for those, run independently as a
+    scripts/analyze/retrieval_dataset.py for those, run independently as a
     cheap first look at a dataset before any encoder-dependent analysis."""
     records = [
         {
@@ -486,7 +487,7 @@ def load_predictions(
     task: RetrievalTask,
     results_path: Path,
 ) -> dict[str, dict[str, float]] | None:
-    """Read-only: never writes to results_dir. Produced separately by evaluate_mteb.py."""
+    """Read-only: never writes to results_dir. Produced separately by scripts/evaluate/evaluate_mteb.py."""
     payload = json.loads(results_path.read_text(encoding="utf-8"))
     hf_subset = task_hf_subset(task)
 
@@ -530,11 +531,11 @@ def retrieval_by_length_bucket(
     own "bucket" assignment -- so this always matches whichever scheme
     (quantile or fixed) was used for the rest of the run, instead of
     recomputing bucket edges independently. Computes per-query nDCG@k from
-    saved evaluate_mteb.py predictions, and aggregates nDCG by bucket.
+    saved scripts/evaluate/evaluate_mteb.py predictions, and aggregates nDCG by bucket.
 
     Returns an empty DataFrame (caller should skip saving/printing) if no
     predictions file is found for this model/task -- this requires having
-    already run evaluate_mteb.py.
+    already run scripts/evaluate/evaluate_mteb.py.
     """
     predictions = load_predictions(task, results_path)
 
@@ -1004,7 +1005,7 @@ def evaluate_sparse_retrieval(
             print(
                 f"Skipping retrieval-by-length for {task.task_name}: no saved "
                 f"predictions found for {model} under {results_path}. "
-                "Run evaluate_mteb.py for this task/model first."
+                "Run scripts/evaluate/evaluate_mteb.py for this task/model first."
             )
 
         print_key_results(overall_summary, retrieval_summary, bucket_summary)
