@@ -1,0 +1,12 @@
+languages:
+  - eng
+
+modalities:
+  - audio
+
+# only tasks whose inputs are all audio (no text, image or video)
+exclusive_modality_filter: true
+
+# the content of the speech (what is said), not the speaker, emotion or language
+tasks:
+  - NMSQAPairClassification  # given a spoken question and a spoken answer, whether the answer is relevant to the question

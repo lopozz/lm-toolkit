@@ -8,7 +8,7 @@ train_on_responses_only: true
 
 dataset:
   # The dataset and its split (test rows, seed) are defined once, in the benchmark's config.
-  config: configs/ds/xlam.yml
+  config: configs/ds/text/xlam.yml
   # No validation set: the evaluations run on the test rows of that split.
   train_size: null        # keep only this many training rows (a fixed subset), for quick runs
   validation_size: null   # N: evaluate on the first N training rows instead (searches)

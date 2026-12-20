@@ -17,7 +17,7 @@ Python-style, and "optional" or a default makes the parameter not required. They
 converted to JSON schema here.
 
 The dataset has no split, so this module defines one, from settings that the dataset
-config (configs/ds/xlam.yml) gives to both the benchmark and the training:
+config (configs/ds/text/xlam.yml) gives to both the benchmark and the training:
 
   - `test_fraction`: the share of the rows that are the test (0: no test rows);
   - `split_seed`: the seed of the hash that orders the requests;

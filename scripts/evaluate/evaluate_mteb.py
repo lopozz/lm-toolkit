@@ -340,7 +340,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config-path",
         type=Path,
-        default=Path("./configs/ds/mteb-retrieval-ita.yml"),
+        default=Path("./configs/ds/text/mteb-retrieval-ita.yml"),
         help="Dataset task configuration YAML.",
     )
     parser.add_argument(
@@ -390,24 +390,37 @@ def build_tasks(config_path: Path) -> list:
 
     excluded = set(config.get("excluded_tasks") or [])
 
+    # No `eval_splits` here: depending on the MTEB version, get_tasks either keeps a
+    # task without a `test` split (and pretends it has one) or drops it. The split of
+    # each task is chosen below, the same way on every version.
     tasks = mteb.get_tasks(
         languages=config["languages"],
         modalities=config["modalities"],
-        task_types=config["task_types"],
+        task_types=config.get("task_types"),  # optional; `tasks` names them directly
+        # Optional: keep only these tasks by name (on top of the filters above).
+        tasks=config.get("tasks"),
         exclusive_language_filter=True,
-        eval_splits=["test"],
+        # True keeps only tasks whose inputs are all in `modalities` (audio only, not
+        # audio + text or video); the default keeps any task that uses one of them.
+        exclusive_modality_filter=config.get("exclusive_modality_filter", False),
     )
     tasks = [t for t in tasks if t.metadata.name not in excluded]
 
-    # Tasks without a `test` split (see `split_overrides` in the config) use the
-    # split they actually have; get_tasks(eval_splits=...) above forces "test".
+    # Each task is evaluated on `test`, or on the split `split_overrides` gives for it.
+    # A task that does not have that split is left out, with a message.
     overrides = config.get("split_overrides") or {}
-    tasks = [
-        t.filter_eval_splits(overrides[t.metadata.name])
-        if t.metadata.name in overrides
-        else t
-        for t in tasks
-    ]
+    selected = []
+    for t in tasks:
+        splits = overrides.get(t.metadata.name, ["test"])
+        missing = [split for split in splits if split not in t.metadata.eval_splits]
+        if missing:
+            print(
+                f"Skipping task '{t.metadata.name}': no {missing} split "
+                f"(it has {t.metadata.eval_splits}); add it to `split_overrides`."
+            )
+            continue
+        selected.append(t.filter_eval_splits(splits))
+    tasks = selected
 
     # Custom tasks, selected by name in the config (`custom_tasks`). They are not in
     # MTEB's task registry, so get_tasks() never returns them.

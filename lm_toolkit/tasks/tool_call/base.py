@@ -7,7 +7,7 @@ dataset's own protocol (AudioFC ships its own predictor and scorer), so the clas
 also exposes `predict` and `score`. The benchmark in
 `lm_toolkit/benchmarks/tool_call.py` only handles the model call, concurrency and
 the results cache, whatever the dataset. Datasets are registered in
-`lm_toolkit.tasks.tool_call` and selected by name from the configs in configs/ds/.
+`lm_toolkit.tasks.tool_call` and selected by name from the configs in configs/ds/text/.
 
 A dataset can also be the data of a fine-tuning (`splits`, `to_text`, `callbacks`): the
 rows it trains and evaluates on are then defined in the same place as the rows it is

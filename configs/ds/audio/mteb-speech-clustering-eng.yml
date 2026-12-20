@@ -1,0 +1,12 @@
+languages:
+  - eng
+
+modalities:
+  - audio
+
+# only tasks whose inputs are all audio (no text, image or video)
+exclusive_modality_filter: true
+
+# the content of the speech (what is said), not the speaker, emotion or language
+tasks:
+  - VoxCelebClustering  # groups the same VoxCeleb clips by positive or negative sentiment, with no labels given to the model

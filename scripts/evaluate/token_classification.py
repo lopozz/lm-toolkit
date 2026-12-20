@@ -2,7 +2,7 @@
 
     uv run python scripts/evaluate/token_classification.py \
       --model <fine-tuned-pos-checkpoint> \
-      --config-path configs/ds/ud-pos-ita.yml --results-dir results
+      --config-path configs/ds/text/ud-pos-ita.yml --results-dir results
 
 Results are cached per model/task. Use --overwrite-strategy always after
 changing settings. --limit runs a smoke test without reading or writing cache.
@@ -20,7 +20,7 @@ def main():
         "--revision", help="Model/tokenizer Hub revision; recorded as metadata only"
     )
     parser.add_argument(
-        "--config-path", type=Path, default=Path("configs/ds/ud-pos-ita.yml")
+        "--config-path", type=Path, default=Path("configs/ds/text/ud-pos-ita.yml")
     )
     parser.add_argument("--results-dir", type=Path, default=Path("results"))
     parser.add_argument(

@@ -1,0 +1,21 @@
+languages:
+  - eng
+
+modalities:
+  - audio
+
+# only tasks whose inputs are all audio (no text, image or video)
+exclusive_modality_filter: true
+
+# the content of the speech (what is said), not the speaker, emotion or language
+tasks:
+  - SpeechCommands  # which one-second English command word is spoken (or background noise)
+  - MInDS14  # the intent of a spoken banking-domain request, e.g. a customer asking about their card or balance
+  - SIBFLEURS  # the topic of a read-aloud sentence (SIB-200 topics, e.g. science, travel, sports)
+  - VoxCelebSA  # the sentiment (negative, neutral, positive) of what is said in a VoxCeleb interview clip
+
+# these datasets only have a train split (MTEB evaluates them on it)
+split_overrides:
+  MInDS14: [train]
+  SIBFLEURS: [train]
+  VoxCelebSA: [train]

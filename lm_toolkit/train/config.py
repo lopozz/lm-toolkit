@@ -73,7 +73,7 @@ def resolve_model(data: dict[str, Any]) -> dict[str, Any]:
 
 
 def resolve_dataset(data: dict[str, Any]) -> dict[str, Any]:
-    """`dataset: {config: configs/ds/x.yml, ...}`: the dataset, and how its rows are split,
+    """`dataset: {config: configs/ds/text/x.yml, ...}`: the dataset, and how its rows are split,
     come from that benchmark config (the one `tool_call.py` reads), so that
     training and benchmarking use the same rows. The settings of the training config
     (`train_size`, ...) are added to those of the file, and the result replaces the

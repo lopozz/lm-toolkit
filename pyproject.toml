@@ -19,7 +19,7 @@ dependencies = [
     "scikit-learn>=1.9.0",
     "sentence-transformers>=5.4.1",
     "streamlit>=1.45.0",
-    "torch>=2.12.0",
+    "torch>=2.11.0,<2.12",
     "trackio>=0.47.0",
     "unsloth>=2026.12.9",
 ]
@@ -36,6 +36,8 @@ audio-fc = { git = "https://github.com/Liquid4All/audio-fc", rev = "14871d48c967
 
 [dependency-groups]
 audio = [
+    "mteb[audio]>=2.27",
+    "torchaudio==2.11.0",   # 2.11.1 fails to load against torch 2.11.0 (undefined symbol)
     "prompt-toolkit>=3.0.52",
     "pyaudio>=0.2.14",
     "soundfile>=0.14.0",

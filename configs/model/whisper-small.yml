@@ -1,0 +1,3 @@
+model: openai/whisper-small
+encode_kwargs:
+  batch_size: 16

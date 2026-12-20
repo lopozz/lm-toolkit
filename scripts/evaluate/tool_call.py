@@ -2,7 +2,7 @@ r"""
 Evaluate function calling on a tool-calling dataset (e.g. AudioFC), with any
 OpenAI-compatible chat server.
 
-The dataset config (`--config-path`, configs/ds/) selects dataset classes of
+The dataset config (`--config-path`, configs/ds/text/ or configs/ds/audio/) selects dataset classes of
 `lm_toolkit/tasks/tool_call` by name, plus their parameters. A dataset class owns
 its protocol: for AudioFC (text transcripts of the spoken requests) the model is
 run and scored by Liquid's own `audio_fc` package, which needs the `tool-call`
@@ -97,8 +97,8 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--config-path",
         type=Path,
-        default=Path("./configs/ds/audio-fc-text.yml"),
-        help="Dataset configuration YAML (configs/ds/).",
+        default=Path("./configs/ds/text/audio-fc-text.yml"),
+        help="Dataset configuration YAML (configs/ds/text/ or configs/ds/audio/).",
     )
     parser.add_argument(
         "--num-tools",

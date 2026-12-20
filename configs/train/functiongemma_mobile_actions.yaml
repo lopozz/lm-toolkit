@@ -5,7 +5,7 @@ load_in_4bit: false   # true for QLoRA (4-bit weights, about a quarter of the me
 train_on_responses_only: true
 
 dataset:
-  config: configs/ds/mobile-actions.yml   # the dataset, also the one the benchmark runs
+  config: configs/ds/text/mobile-actions.yml   # the dataset, also the one the benchmark runs
   validation_size: 400   # evaluation rows taken from the training rows (the `eval` rows are the test)
 
 lora:
