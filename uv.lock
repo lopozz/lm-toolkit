@@ -2093,7 +2093,7 @@ wheels = [
 
 [[package]]
 name = "mteb"
-version = "2.27.14"
+version = "2.28.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "datasets" },
@@ -2111,15 +2111,15 @@ dependencies = [
     { name = "transformers" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/bb/3d/5799229d0ed0d4750fd59a7b196ff526c16441d9a6e3ed9a0022eb03bba6/mteb-2.27.14.tar.gz", hash = "sha256:cc944b400da706d3b0fb71fa8a432809dce323a82fed111aa01e217796b3cb4d", size = 4505843, upload-time = "2026-11-13T10:50:06.643Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/91/ee/a1533aa182e1cc3eb2eb2894c2d5dd1604234e7bd97e935b462997e3d991/mteb-2.28.12.tar.gz", hash = "sha256:d0147315230cad01763fa76abe1f93aafb5a58333a2110014108f16e2e3a899f", size = 4641882, upload-time = "2026-12-20T03:22:41.607Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/5d/dd/e526d9663576f05273cba482f1caeacd71456efef1cf058310484c86a06d/mteb-2.27.14-py3-none-any.whl", hash = "sha256:d8cbc0501cd723d73c6cdc9a341ef24042560beaf91bbd9ae65fcf33e2de9091", size = 6989975, upload-time = "2026-11-13T10:50:01.47Z" },
+    { url = "https://files.pythonhosted.org/packages/4b/d1/fd180c4d506f0578d5cb72b1285ca043f4e9788a3683d0db915f76f9791f/mteb-2.28.12-py3-none-any.whl", hash = "sha256:76e14af738d452603814bd42ddc22f589c32f173a38d62d3082362a39a5a5035", size = 7201815, upload-time = "2026-12-20T03:22:36.492Z" },
 ]
 
 [package.optional-dependencies]
 bm25s = [
     { name = "bm25s" },
-    { name = "pystemmer" },
+    { name = "pystemmer", marker = "python_full_version < '3.15'" },
 ]
 xet = [
     { name = "huggingface-hub" },
