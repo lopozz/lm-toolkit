@@ -17,6 +17,13 @@ Model loading (first match wins):
 `--max-active-dims` is forwarded to `SparseEncoder.encode` through MTEB's
 `encode_kwargs`, so it prunes both queries and documents.
 
+Each task retries recoverable CUDA OOMs independently: SparseEncoder models
+first enable `save_to_cpu`, then all models halve the encoding batch size down
+to 1. Exhausted tasks are reported and skipped. Other errors still propagate.
+Retries start from the requested settings for each task. MTEB caches successful
+results and their encoding settings; OOM histories are appended to
+`--results-dir/<model>/oom_retries.jsonl`. Model-loading OOMs are not retried.
+
 Results are cached under `--results-dir/<model>/<revision>`, and each run's
 rankings are saved in `--results-dir/<model>/prediction_folder`, which is what
 RRF reads. A fused run is stored as `<A>+<B>` with revision `<revA>+<revB>`, so
@@ -67,10 +74,12 @@ import mteb
 import torch
 import requests
 import argparse
+import gc
 
 import numpy as np
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from datetime import datetime, timezone
 from mteb.models import ModelMeta
 from mteb.models.model_meta import ScoringFunction
 from collections import defaultdict
@@ -78,6 +87,8 @@ from huggingface_hub import file_exists
 from mteb.models.abs_encoder import AbsEncoder
 from mteb.models.sentence_transformer_wrapper import SparseEncoderWrapper
 from mteb.types import PromptType
+from mteb.results.model_result import ModelResult
+from mteb.results.task_result import TaskError
 from sentence_transformers import SparseEncoder
 from sentence_transformers.sentence_transformer.modules import Router, Transformer
 from sentence_transformers.sparse_encoder.modules import (
@@ -416,6 +427,121 @@ def build_tasks(config_path: Path) -> list:
     return tasks
 
 
+def _evaluate_attempt(model, task, *, encode_kwargs, **kwargs):
+    """Return an OOM message without retaining the traceback's GPU tensors."""
+    try:
+        return mteb.evaluate(
+            model=model,
+            tasks=[task],
+            encode_kwargs=dict(encode_kwargs),
+            raise_error=True,
+            **kwargs,
+        ), None
+    except RuntimeError as error:
+        message = str(error)
+        if not (
+            isinstance(error, torch.cuda.OutOfMemoryError)
+            or ("cuda" in message.lower() and "out of memory" in message.lower())
+        ):
+            raise
+        return None, f"{type(error).__name__}: {message}"
+
+
+def evaluate_with_oom_retries(
+    model,
+    tasks,
+    *,
+    encode_kwargs,
+    cache,
+    prediction_folder,
+    overwrite_strategy,
+    retry_log_path: Path,
+):
+    """Keep native MTEB cache semantics while retrying one failed task at a time."""
+    batch_size = encode_kwargs.get("batch_size", 16)
+    if not isinstance(batch_size, int) or batch_size < 1:
+        raise ValueError("batch_size must be a positive integer")
+    supports_cpu_storage = isinstance(model, (SparseEncoderWrapper, SparseEncoder))
+    meta = model.mteb_model_meta
+    combined = ModelResult(
+        model_name=meta.name,
+        model_revision=meta.revision,
+        model_meta=meta,
+        task_results=[],
+        exceptions=[],
+    )
+    for task in tasks:
+        settings = {**encode_kwargs, "batch_size": batch_size}
+        attempts = []
+        while True:
+            result, error = _evaluate_attempt(
+                model,
+                task,
+                encode_kwargs=settings,
+                cache=cache,
+                prediction_folder=prediction_folder,
+                overwrite_strategy=overwrite_strategy,
+            )
+            if error is None:
+                combined.task_results.extend(result.task_results)
+                combined.exceptions.extend(result.exceptions or [])
+                if attempts:
+                    attempts.append(
+                        {
+                            "encode_kwargs": dict(settings),
+                            "status": "completed" if not result.exceptions else "error",
+                        }
+                    )
+                break
+
+            attempts.append(
+                {
+                    "encode_kwargs": dict(settings),
+                    "status": "cuda_oom",
+                    "error": error,
+                }
+            )
+            # The attempt has returned and released its exception traceback.
+            # Collect cycles before returning unused allocator blocks to CUDA.
+            gc.collect()
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            if supports_cpu_storage and not settings.get("save_to_cpu", False):
+                settings["save_to_cpu"] = True
+            elif settings["batch_size"] > 1:
+                settings["batch_size"] = max(1, settings["batch_size"] // 2)
+            else:
+                combined.exceptions.append(
+                    TaskError(
+                        task_name=task.metadata.name,
+                        exception=f"CUDA OOM retries exhausted: {error}",
+                    )
+                )
+                print(
+                    f"{task.metadata.name}: CUDA OOM retries exhausted; skipping task."
+                )
+                break
+            print(f"{task.metadata.name}: CUDA OOM; retrying with {settings}")
+
+        if attempts:
+            retry_log_path.parent.mkdir(parents=True, exist_ok=True)
+            with retry_log_path.open("a", encoding="utf-8") as handle:
+                handle.write(
+                    json.dumps(
+                        {
+                            "created_at": datetime.now(timezone.utc).isoformat(),
+                            "model": meta.name,
+                            "revision": meta.revision,
+                            "task": task.metadata.name,
+                            "attempts": attempts,
+                        }
+                    )
+                    + "\n"
+                )
+    return combined
+
+
 def main():
     args = parse_args()
     if args.batch_size < 1:
@@ -471,15 +597,18 @@ def main():
     prediction_folder = args.results_dir / safe_model_name / "prediction_folder"
     prediction_folder.mkdir(parents=True, exist_ok=True)
 
-    results = mteb.evaluate(
+    results = evaluate_with_oom_retries(
         model=model,
         tasks=tasks,
         cache=mteb.ResultCache("."),
         encode_kwargs=encode_kwargs,
         prediction_folder=str(prediction_folder),
         overwrite_strategy=args.overwrite_strategy,
+        retry_log_path=prediction_folder.parent / "oom_retries.jsonl",
     )
     print(results)
+    for error in results.exceptions or []:
+        print(f"Failed task {error.task_name}: {error.exception}")
 
 
 if __name__ == "__main__":
