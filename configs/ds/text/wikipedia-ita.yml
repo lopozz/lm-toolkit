@@ -1,0 +1,6 @@
+# Italian Wikipedia, November 2023 snapshot (extracted article text).
+# https://huggingface.co/datasets/wikimedia/wikipedia
+dataset: wikimedia/wikipedia
+dataset_config: 20231101.it
+split: train
+text_column: text
