@@ -9,7 +9,7 @@ later, by scripts/export/load_what_you_need.py.
       --model jhu-clsp/mmBERT-base \
       --config-path configs/ds/text/wikipedia-ita.yml
 
-Writes outputs/mmBERT-base-wikipedia-ita.json unless --output is given.
+Writes outputs/vocabulary/mmBERT-base-wikipedia-ita.json unless --output is given.
 
 Choose a representative corpus distinct from your evaluation data.
 Reference: https://aclanthology.org/2020.sustainlp-1.16/
@@ -29,14 +29,16 @@ def parse_args():
         "--config-path", type=Path, default=Path("configs/ds/text/wikipedia-ita.yml")
     )
     parser.add_argument(
-        "--output", type=Path, help="Default: outputs/<model>-<config name>.json"
+        "--output",
+        type=Path,
+        help="Default: outputs/vocabulary/<model>-<config name>.json",
     )
     parser.add_argument("--max-paragraphs", type=int)
     parser.add_argument("--batch-size", type=int, default=64)
     args = parser.parse_args()
     if args.output is None:
         name = f"{Path(args.model).name}-{args.config_path.stem}.json"
-        args.output = Path("outputs") / name
+        args.output = Path("outputs/vocabs") / name
     if args.output.exists():
         parser.error("Output already exists; choose a new output file")
     return args
