@@ -37,6 +37,7 @@ audio-fc = { git = "https://github.com/Liquid4All/audio-fc", rev = "14871d48c967
 [dependency-groups]
 audio = [
     "mteb[audio]>=2.27",
+    "librosa>=0.11.0",   # needed by transformers' ParakeetFeatureExtractor
     "torchaudio==2.11.0",   # 2.11.1 fails to load against torch 2.11.0 (undefined symbol)
     "prompt-toolkit>=3.0.52",
     "pyaudio>=0.2.14",

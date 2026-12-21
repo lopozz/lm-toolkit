@@ -8,6 +8,9 @@ Model loading (first match wins):
     - `--llama-server-url` encodes with a dense model served by `llama-server`
       (e.g. a GGUF) through `LlamaServerEncoder`; `--model` is then only the name
       the results are stored under;
+    - a local audio-encoder directory (`models/Voxtral-Mini-3B-2507-encoder`,
+      `models/parakeet-ctc-0.6b`) is loaded by `lm_toolkit.audio_encoders`, which
+      mean-pools the encoder's frames; results are stored under the directory's name;
     - `--inference-free` (or a local checkpoint directory) builds a custom
       `SparseEncoder` (static query route) and wraps it in MTEB's
       `SparseEncoderWrapper`;
@@ -48,6 +51,11 @@ SPLADE model, inference-free queries and top-64 pruning:
 Dense model:
     uv run python scripts/evaluate/evaluate_mteb.py \
         --model google/embeddinggemma-300m --batch-size 32
+
+Audio encoder (a local directory, speech tasks), from its model config:
+    uv run python scripts/evaluate/evaluate_mteb.py \
+        --model-config configs/model/parakeet-ctc-0.6b.yml \
+        --config-path configs/ds/audio/mteb-speech-eng.yml
 
 GGUF dense model served by llama-server. Start the server first, e.g. with
 Docker (--host 0.0.0.0 is needed to reach it from outside the container;
@@ -96,6 +104,7 @@ from sentence_transformers.sparse_encoder.modules import (
     SpladePooling,
 )
 
+from lm_toolkit.audio_encoders import load_audio_encoder
 from lm_toolkit.tasks.retrieval import CUSTOM_TASKS
 
 
@@ -329,10 +338,16 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument(
         "--model",
-        required=True,
-        help="Model name or HF repo. Join two or more previously evaluated models "
+        help="Model name or HF repo. Required unless --model-config sets it. Join two or more previously evaluated models "
         "with '+' (e.g. mteb/baseline-bm25s+google/embeddinggemma-300m) to fuse "
         "their saved predictions with reciprocal rank fusion.",
+    )
+    parser.add_argument(
+        "--model-config",
+        type=Path,
+        help="Model YAML (configs/model/): `model`, optional `encode_kwargs.batch_size` "
+        "and `audio_encoder` options (max_audio_length_seconds) for the "
+        "local audio encoders. --model and --batch-size override it.",
     )
     parser.add_argument(
         "--rrf-k", type=int, default=60, help="RRF constant k (default: 60)."
@@ -358,7 +373,9 @@ def parse_args() -> argparse.Namespace:
         help="With --llama-server-url: number of concurrent requests. Match the "
         "server's -np (parallel slots). --batch-size is then the texts per request.",
     )
-    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument(
+        "--batch-size", type=int, help="Encoding batch size (default: 16)."
+    )
     parser.add_argument("--overwrite-strategy", default="only-missing")
     parser.add_argument("--results-dir", type=Path, default=Path("./results"))
     parser.add_argument(
@@ -557,10 +574,17 @@ def evaluate_with_oom_retries(
 
 def main():
     args = parse_args()
-    if args.batch_size < 1:
-        raise ValueError("--batch-size must be a positive integer.")
-
-    model_name = args.model
+    model_config = (
+        yaml.safe_load(args.model_config.read_text()) if args.model_config else {}
+    )
+    model_name = args.model or model_config.get("model")
+    if not model_name:
+        raise ValueError("Give --model or a --model-config with a `model` key.")
+    batch_size = args.batch_size or model_config.get("encode_kwargs", {}).get(
+        "batch_size", 16
+    )
+    if batch_size < 1:
+        raise ValueError("The batch size must be a positive integer.")
     use_rrf = "+" in model_name
     tasks = build_tasks(args.config_path)
 
@@ -586,6 +610,12 @@ def main():
         model = LlamaCppServerEncoder(
             model_name, args.llama_server_url, concurrency=args.llama_concurrency
         )
+    elif (
+        model := load_audio_encoder(
+            model_name, **(model_config.get("audio_encoder") or {})
+        )
+    ) is not None:
+        model_name = model.mteb_model_meta.name
     elif args.inference_free or Path(model_name).is_dir():
         # MTEB can't resolve these from the Hub: local checkpoints have no Hub
         # metadata (no loader), and the inference-free ablation needs a custom
@@ -598,7 +628,7 @@ def main():
     else:
         model = mteb.get_model(model_name)
 
-    encode_kwargs = {"batch_size": args.batch_size}
+    encode_kwargs = {"batch_size": batch_size}
     if args.max_active_dims is not None:
         encode_kwargs["max_active_dims"] = args.max_active_dims
 
