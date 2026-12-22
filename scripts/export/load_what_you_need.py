@@ -26,8 +26,8 @@ Unigram tokenizer, using paragraph-frequency statistics.
 
 The export contains a matching model and tokenizer with remapped token IDs.
 The base model is exported by default; --keep-head also reduces the language-model
-head (masked-LM or causal-LM) and bias, preserving weight tying. Before validating and saving, the
-script shows the vocabulary and parameter reduction and asks for confirmation.
+head (masked-LM or causal-LM) and bias, preserving weight tying. The vocabulary and
+parameter reduction is printed before the model is validated and saved.
 
 Original implementation:
     https://github.com/Geotrend-research/smaller-transformers
@@ -136,10 +136,6 @@ def main():
         f"({1 - reduced_parameters / original_parameters:.1%} fewer)\n"
         f"Output: {args.output}"
     )
-    if input("Validate and save? [Y/n] ").strip().lower() not in ("", "y", "yes"):
-        print("Aborted; nothing saved.")
-        return
-
     args.output.mkdir(parents=True)
     model.save_pretrained(args.output)
     reduced.save_pretrained(args.output)

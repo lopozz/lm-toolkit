@@ -11,10 +11,12 @@ Model loading (first match wins):
     - a local audio-encoder directory (`models/Voxtral-Mini-3B-2507-encoder`,
       `models/parakeet-ctc-0.6b`) is loaded by `lm_toolkit.audio_encoders`, which
       mean-pools the encoder's frames; results are stored under the directory's name;
-    - a local plain Hugging Face encoder directory (no `modules.json`, e.g. the output
-      of `scripts/export/load_what_you_need.py`) is mean-pooled as a dense model,
-      and its results are stored under the directory's path;
-    - `--inference-free` (or a local sentence-transformers checkpoint) builds a custom
+    - a local bare Hugging Face encoder directory (no `modules.json`, no masked-LM or
+      causal-LM head, e.g. the default output of `scripts/export/load_what_you_need.py`)
+      is mean-pooled as a dense model, and its results are stored under the
+      directory's path;
+    - `--inference-free` (or any other local checkpoint, such as a masked-LM folder
+      exported with `--keep-head`, or a sentence-transformers one) builds a custom
       `SparseEncoder` (static query route) and wraps it in MTEB's
       `SparseEncoderWrapper`;
     - everything else uses `mteb.get_model(model_name)`, which auto-detects
@@ -301,6 +303,18 @@ def has_router(model_name: str) -> bool:
         return file_exists(model_name, "router_config.json")
     except Exception:
         return False
+
+
+def is_plain_encoder(model_name: str) -> bool:
+    """True for a local Hugging Face folder with no language-model head and no
+    sentence-transformers modules: a bare encoder to mean-pool."""
+    path = Path(model_name)
+    if not path.is_dir() or (path / "modules.json").exists():
+        return False
+    architectures = json.loads((path / "config.json").read_text()).get("architectures")
+    return not any(
+        a.endswith(("ForMaskedLM", "ForCausalLM")) for a in architectures or []
+    )
 
 
 def load_sparse_model(model_name: str, inference_free: bool) -> SparseEncoder:
@@ -622,12 +636,8 @@ def main():
         )
     ) is not None:
         model_name = model.mteb_model_meta.name
-    elif (
-        Path(model_name).is_dir()
-        and not args.inference_free
-        and not (Path(model_name) / "modules.json").exists()
-    ):
-        # A plain Hugging Face encoder folder: mean pooling over its tokens.
+    elif is_plain_encoder(model_name) and not args.inference_free:
+        # A bare Hugging Face encoder folder: mean pooling over its tokens.
         model = SentenceTransformerEncoderWrapper(model_name)
         model.mteb_model_meta = model.mteb_model_meta.model_copy(
             update={"name": model_name}
