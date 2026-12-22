@@ -16,8 +16,8 @@ Reference: https://aclanthology.org/2020.sustainlp-1.16/
 """
 
 import argparse
-import gc
 import json
+import os
 from pathlib import Path
 
 
@@ -39,8 +39,7 @@ def parse_args():
     if args.output is None:
         name = f"{Path(args.model).name}-{args.config_path.stem}.json"
         args.output = Path("outputs/vocabs") / name
-    if args.output.exists():
-        parser.error("Output already exists; choose a new output file")
+    assert not args.output.exists(), "Output already exists; choose a new output file"
     return args
 
 
@@ -78,17 +77,12 @@ def main():
     counts, total = count_paragraphs(
         tokenizer, lines, args.batch_size, args.max_paragraphs
     )
-    # Release the streaming iterator now; abandoned until shutdown it aborts Python.
-    lines.close()
-    del lines, rows
-    gc.collect()
 
     stats = {
         "model": model,
         "model_revision": args.revision,
         "vocabulary_size": len(tokenizer),
         "corpus": cfg,
-        "max_paragraphs": args.max_paragraphs,
         "paragraphs": total,
         "counts": dict(sorted(counts.items(), key=lambda item: (-item[1], item[0]))),
     }
@@ -99,7 +93,10 @@ def main():
     print(
         f"Counted {total:,} paragraphs; {len(counts):,}/{len(tokenizer):,} tokens seen."
     )
-    print(f"Saved {args.output}")
+    print(f"Saved {args.output}", flush=True)
+    # Finalizing the half-read parquet stream aborts Python (an Arrow thread bug),
+    # so skip the shutdown now that everything is written.
+    os._exit(0)
 
 
 if __name__ == "__main__":
