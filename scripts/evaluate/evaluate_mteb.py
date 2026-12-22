@@ -11,7 +11,10 @@ Model loading (first match wins):
     - a local audio-encoder directory (`models/Voxtral-Mini-3B-2507-encoder`,
       `models/parakeet-ctc-0.6b`) is loaded by `lm_toolkit.audio_encoders`, which
       mean-pools the encoder's frames; results are stored under the directory's name;
-    - `--inference-free` (or a local checkpoint directory) builds a custom
+    - a local plain Hugging Face encoder directory (no `modules.json`, e.g. the output
+      of `scripts/export/load_what_you_need.py`) is mean-pooled as a dense model,
+      and its results are stored under the directory's path;
+    - `--inference-free` (or a local sentence-transformers checkpoint) builds a custom
       `SparseEncoder` (static query route) and wraps it in MTEB's
       `SparseEncoderWrapper`;
     - everything else uses `mteb.get_model(model_name)`, which auto-detects
@@ -93,7 +96,10 @@ from mteb.models.model_meta import ScoringFunction
 from collections import defaultdict
 from huggingface_hub import file_exists
 from mteb.models.abs_encoder import AbsEncoder
-from mteb.models.sentence_transformer_wrapper import SparseEncoderWrapper
+from mteb.models.sentence_transformer_wrapper import (
+    SentenceTransformerEncoderWrapper,
+    SparseEncoderWrapper,
+)
 from mteb.types import PromptType
 from mteb.results.model_result import ModelResult
 from mteb.results.task_result import TaskError
@@ -616,6 +622,16 @@ def main():
         )
     ) is not None:
         model_name = model.mteb_model_meta.name
+    elif (
+        Path(model_name).is_dir()
+        and not args.inference_free
+        and not (Path(model_name) / "modules.json").exists()
+    ):
+        # A plain Hugging Face encoder folder: mean pooling over its tokens.
+        model = SentenceTransformerEncoderWrapper(model_name)
+        model.mteb_model_meta = model.mteb_model_meta.model_copy(
+            update={"name": model_name}
+        )
     elif args.inference_free or Path(model_name).is_dir():
         # MTEB can't resolve these from the Hub: local checkpoints have no Hub
         # metadata (no loader), and the inference-free ablation needs a custom

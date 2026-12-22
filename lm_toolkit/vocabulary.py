@@ -1,7 +1,7 @@
 """Vocabulary selection and BPE reduction for Load What You Need.
 
 No tokenizer is trained: retained pieces keep their original embeddings and
-merge order. This implementation targets fast BPE tokenizers such as mmBERT's.
+merge order. Fast BPE, WordPiece and Unigram tokenizers are supported.
 """
 
 import copy
@@ -68,38 +68,47 @@ def _remap_processor(processor, mapping):
         raise ValueError(f"Unsupported tokenizer post-processor: {kind}")
 
 
-def reduce_bpe_tokenizer(tokenizer, selected_ids, required_ids=()):
+def reduce_tokenizer(tokenizer, selected_ids, required_ids=()):
+    """Keep only some vocabulary pieces of a fast BPE, WordPiece or Unigram tokenizer.
+
+    Besides the selected and required IDs, every special token, every one-character
+    piece (and byte-fallback piece) and, for BPE, every piece the merges need is kept.
+    """
     from tokenizers import Tokenizer
 
-    if not tokenizer.is_fast:
-        raise ValueError("A fast tokenizer with a serialized BPE model is required")
+    assert tokenizer.is_fast, "A fast tokenizer is required"
     state = json.loads(tokenizer.backend_tokenizer.to_str())
-    bpe = state["model"]
-    if bpe["type"] != "BPE":
-        raise ValueError(f"Expected BPE, found {bpe['type']}")
-    if (
-        bpe.get("dropout")
-        or bpe.get("continuing_subword_prefix")
-        or bpe.get("end_of_word_suffix")
-    ):
-        raise ValueError("BPE dropout and subword affixes are not supported")
+    model = state["model"]
+    kind = model["type"]
+    assert kind in ("BPE", "WordPiece", "Unigram"), f"Unsupported tokenizer: {kind}"
+    assert not (
+        kind == "BPE"
+        and (
+            model.get("dropout")
+            or model.get("continuing_subword_prefix")
+            or model.get("end_of_word_suffix")
+        )
+    ), "BPE dropout and subword affixes are not supported"
     vocab = tokenizer.get_vocab()
     inverse = {i: token for token, i in vocab.items()}
-    if len(inverse) != len(vocab):
-        raise ValueError("Tokenizer vocabulary contains duplicate IDs")
+    assert len(inverse) == len(vocab), "Tokenizer vocabulary contains duplicate IDs"
     keep_ids = set(selected_ids) | set(required_ids) | set(tokenizer.all_special_ids)
     keep_ids.update(token["id"] for token in state["added_tokens"])
     if state.get("padding"):
         keep_ids.add(state["padding"]["pad_id"])
+    if model.get("unk_token"):
+        keep_ids.add(vocab[model["unk_token"]])
+    if model.get("unk_id") is not None:
+        keep_ids.add(model["unk_id"])
     # Keep every base character and fallback byte, including rare scripts. This
     # preserves the tokenizer's ability to represent arbitrary input text.
+    prefix = model.get("continuing_subword_prefix") or ""
     keep_ids.update(
         i
-        for token, i in bpe["vocab"].items()
-        if len(token) == 1 or re.fullmatch(r"<0x[0-9A-Fa-f]{2}>", token)
+        for token, i in vocab.items()
+        if len(token.removeprefix(prefix)) == 1
+        or re.fullmatch(r"<0x[0-9A-Fa-f]{2}>", token)
     )
-    if bpe.get("unk_token"):
-        keep_ids.add(vocab[bpe["unk_token"]])
 
     # Post-processors may refer to tokens not marked special in tokenizer config.
     def processor_ids(processor):
@@ -116,33 +125,39 @@ def reduce_bpe_tokenizer(tokenizer, selected_ids, required_ids=()):
                 processor_ids(child)
 
     processor_ids(state.get("post_processor"))
-    if missing := keep_ids - inverse.keys():
-        raise ValueError(f"Required IDs are absent from tokenizer: {sorted(missing)}")
+    missing = keep_ids - inverse.keys()
+    assert not missing, f"Required IDs are absent from tokenizer: {sorted(missing)}"
     retained = {inverse[i] for i in keep_ids}
-    required_count = len(retained)
-    merges = []
-    dependencies = defaultdict(set)
-    for merge in bpe["merges"]:
-        parts = merge.split(" ") if isinstance(merge, str) else merge
-        if len(parts) != 2:
-            raise ValueError(f"Invalid BPE merge: {merge}")
-        a, b = parts
-        if any(piece not in bpe["vocab"] for piece in (a, b, a + b)):
-            raise ValueError(f"BPE merge references a missing piece: {merge}")
-        merges.append((a, b, merge))
-        dependencies[a + b].update((a, b))
-    pending = list(retained)
-    while pending:
-        for dependency in dependencies.get(pending.pop(), ()):
-            if dependency not in retained:
-                retained.add(dependency)
-                pending.append(dependency)
+    if kind == "BPE":
+        # A merge can only be applied if its two parts and its result survive.
+        merges = []
+        dependencies = defaultdict(set)
+        for merge in model["merges"]:
+            a, b = merge.split(" ") if isinstance(merge, str) else merge
+            assert all(piece in model["vocab"] for piece in (a, b, a + b)), (
+                f"BPE merge references a missing piece: {merge}"
+            )
+            merges.append((a, b, merge))
+            dependencies[a + b].update((a, b))
+        pending = list(retained)
+        while pending:
+            for dependency in dependencies.get(pending.pop(), ()):
+                if dependency not in retained:
+                    retained.add(dependency)
+                    pending.append(dependency)
+        model["merges"] = [merge for a, b, merge in merges if a + b in retained]
     old_ids = sorted(vocab[token] for token in retained)
     mapping = {old: new for new, old in enumerate(old_ids)}
-    bpe["vocab"] = {
-        token: mapping[i] for token, i in bpe["vocab"].items() if token in retained
-    }
-    bpe["merges"] = [merge for a, b, merge in merges if a + b in retained]
+    if kind == "Unigram":  # a list of [piece, score]; the position is the ID
+        model["vocab"] = [piece for piece in model["vocab"] if piece[0] in retained]
+        if model.get("unk_id") is not None:
+            model["unk_id"] = mapping[model["unk_id"]]
+    else:
+        model["vocab"] = {
+            token: mapping[i]
+            for token, i in model["vocab"].items()
+            if token in retained
+        }
     for token in state["added_tokens"]:
         token["id"] = mapping[token["id"]]
     _remap_processor(state.get("post_processor"), mapping)
@@ -151,22 +166,13 @@ def reduce_bpe_tokenizer(tokenizer, selected_ids, required_ids=()):
     reduced = copy.deepcopy(tokenizer)
     reduced._tokenizer = Tokenizer.from_str(json.dumps(state))
     expected = {inverse[old]: new for old, new in mapping.items()}
-    if reduced.get_vocab() != expected:
-        raise ValueError("Rebuilt tokenizer vocabulary differs from the ID mapping")
-    return (
-        reduced,
-        old_ids,
-        {
-            "original_vocabulary_size": len(vocab),
-            "selected_vocabulary_size": len(set(selected_ids)),
-            "selected_and_required_size": required_count,
-            "merge_dependencies_added": len(retained) - required_count,
-            "final_vocabulary_size": len(old_ids),
-        },
+    assert reduced.get_vocab() == expected, (
+        "Rebuilt tokenizer vocabulary differs from the ID mapping"
     )
+    return reduced, old_ids
 
 
-def reduce_model_embeddings(model, old_ids, keep_mlm_head=False):
+def reduce_model_embeddings(model, old_ids, keep_head=False):
     import torch
 
     mapping = {old: new for new, old in enumerate(old_ids)}
@@ -190,9 +196,9 @@ def reduce_model_embeddings(model, old_ids, keep_mlm_head=False):
         _weight=weights,
     )
     replacement.weight.requires_grad_(embedding.weight.requires_grad)
-    decoder = model.get_output_embeddings() if keep_mlm_head else None
-    if keep_mlm_head and not isinstance(decoder, torch.nn.Linear):
-        raise ValueError("Expected a linear masked-language-model decoder")
+    decoder = model.get_output_embeddings() if keep_head else None
+    if keep_head and not isinstance(decoder, torch.nn.Linear):
+        raise ValueError("Expected a linear language-model decoder")
     if decoder is not None:
         output = torch.nn.Linear(
             decoder.in_features,
@@ -221,6 +227,6 @@ def reduce_model_embeddings(model, old_ids, keep_mlm_head=False):
                 if isinstance(value, (list, tuple))
                 else mapping[value],
             )
-    if keep_mlm_head:
+    if keep_head:
         model.tie_weights()
     return mapping
