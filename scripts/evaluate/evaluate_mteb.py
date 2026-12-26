@@ -11,12 +11,12 @@ Model loading (first match wins):
     - a local audio-encoder directory (`models/Voxtral-Mini-3B-2507-encoder`,
       `models/parakeet-ctc-0.6b`) is loaded by `lm_toolkit.audio_encoders`, which
       mean-pools the encoder's frames; results are stored under the directory's name;
-    - a local bare Hugging Face encoder directory (no `modules.json`, no masked-LM or
-      causal-LM head, e.g. the default output of `scripts/export/load_what_you_need.py`)
-      is mean-pooled as a dense model, and its results are stored under the
-      directory's path;
-    - `--inference-free` (or any other local checkpoint, such as a masked-LM folder
-      exported with `--keep-head`, or a sentence-transformers one) builds a custom
+    - a local plain Hugging Face directory (a `config.json`, no `modules.json`, e.g. the
+      output of `scripts/export/load_what_you_need.py`, with or without `--keep-head`)
+      is mean-pooled as a dense model, like the same model loaded by its Hub name; its
+      results are stored under the directory's path;
+    - `--inference-free` (or a local sentence-transformers checkpoint, such as a
+      trained SPLADE model, which has a `modules.json`) builds a custom
       `SparseEncoder` (static query route) and wraps it in MTEB's
       `SparseEncoderWrapper`;
     - everything else uses `mteb.get_model(model_name)`, which auto-detects
@@ -305,15 +305,15 @@ def has_router(model_name: str) -> bool:
         return False
 
 
-def is_plain_encoder(model_name: str) -> bool:
-    """True for a local Hugging Face folder with no language-model head and no
-    sentence-transformers modules: a bare encoder to mean-pool."""
+def is_plain_checkpoint(model_name: str) -> bool:
+    """True for a local plain Hugging Face folder (a `config.json`, no
+    sentence-transformers `modules.json`). Like a Hub name, it is mean-pooled; a
+    language-model head, if it has one, is ignored."""
     path = Path(model_name)
-    if not path.is_dir() or (path / "modules.json").exists():
-        return False
-    architectures = json.loads((path / "config.json").read_text()).get("architectures")
-    return not any(
-        a.endswith(("ForMaskedLM", "ForCausalLM")) for a in architectures or []
+    return (
+        path.is_dir()
+        and (path / "config.json").exists()
+        and not (path / "modules.json").exists()
     )
 
 
@@ -398,6 +398,13 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--overwrite-strategy", default="only-missing")
     parser.add_argument("--results-dir", type=Path, default=Path("./results"))
+    parser.add_argument(
+        "--cache-dir",
+        type=Path,
+        default=Path("."),
+        help="Where MTEB caches the task results (in <cache-dir>/results). Point it, "
+        "and --results-dir, at a temporary folder to see the scores without keeping them.",
+    )
     parser.add_argument(
         "--inference-free",
         action="store_true",
@@ -636,8 +643,9 @@ def main():
         )
     ) is not None:
         model_name = model.mteb_model_meta.name
-    elif is_plain_encoder(model_name) and not args.inference_free:
-        # A bare Hugging Face encoder folder: mean pooling over its tokens.
+    elif is_plain_checkpoint(model_name) and not args.inference_free:
+        # A plain Hugging Face folder, with or without a language-model head: mean
+        # pooling over its tokens, as for a model loaded by its Hub name.
         model = SentenceTransformerEncoderWrapper(model_name)
         model.mteb_model_meta = model.mteb_model_meta.model_copy(
             update={"name": model_name}
@@ -669,13 +677,16 @@ def main():
     results = evaluate_with_oom_retries(
         model=model,
         tasks=tasks,
-        cache=mteb.ResultCache("."),
+        cache=mteb.ResultCache(args.cache_dir),
         encode_kwargs=encode_kwargs,
         prediction_folder=str(prediction_folder),
         overwrite_strategy=args.overwrite_strategy,
         retry_log_path=prediction_folder.parent / "oom_retries.jsonl",
     )
     print(results)
+    print(f"\nScores of {model_name}:")
+    for task_result in results.task_results:
+        print(f"  {task_result.task_name:45} {task_result.get_score():.3f}")
     for error in results.exceptions or []:
         print(f"Failed task {error.task_name}: {error.exception}")
 

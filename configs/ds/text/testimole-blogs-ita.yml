@@ -1,0 +1,8 @@
+# Italian blogs and news sites from TestiMole (3.2M posts in 24 files). Some files have an
+# empty `text` column; those posts are skipped. 5 random blocks of 1,000 posts per file.
+dataset: mrinaldi/TestiMole
+dataset_config: blogs
+split: train
+text_column: text
+blocks_per_file: 5
+seed: 0

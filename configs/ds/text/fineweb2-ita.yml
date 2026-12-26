@@ -1,0 +1,9 @@
+# Italian web text from FineWeb-2 (85 train files of 3.24M documents each, one crawl per file
+# group): news, shops, blogs, how-tos. A spread-out sample: 6 random blocks of 1,000
+# documents from every file (about 510,000 documents, roughly 7M lines).
+dataset: HuggingFaceFW/fineweb-2
+split: train
+text_column: text
+file_prefix: data/ita_Latn/train/
+blocks_per_file: 6
+seed: 0

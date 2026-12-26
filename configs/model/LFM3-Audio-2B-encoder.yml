@@ -1,0 +1,7 @@
+model: models/LFM3-Audio-2B-encoder
+encode_kwargs:
+  batch_size: 16
+
+# Options of the wrapper in lm_toolkit/audio_encoders.py
+audio_encoder:
+  max_audio_length_seconds: 30.0  # longer clips are cut

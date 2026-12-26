@@ -10,6 +10,93 @@ import re
 from collections import Counter, defaultdict
 
 
+EMOJI = re.compile(
+    "[\U0001f000-\U0001faff\u2600-\u27bf\u2b00-\u2bff\u2300-\u23ff\u2190-\u21ff"
+    "\u2900-\u297f\u3030\u303d\u3297\u3299\u00a9\u00ae\u203c\u2049\u2122\u2139"
+    "\ufe0f\u200d\u20e3]"
+)
+
+
+def is_emoji_token(tokenizer, token_id):
+    """True if the token's text is made only of emoji and pictographic symbols."""
+    text = tokenizer.decode([token_id]).strip()
+    return bool(text) and all(EMOJI.match(char) for char in text)
+
+
+def load_texts(cfg):
+    """The text rows of a dataset config, as `(iterator of strings, row count or None)`.
+
+    Keys of `cfg`: `dataset`, `dataset_config`, `dataset_revision`, `split` (default
+    "train") and `text_column` (default "text"). Without `blocks_per_file` the dataset
+    is streamed in its own order. With it, the dataset's parquet files are listed under
+    `file_prefix` (default `<dataset_config>/<split>-`) and `blocks_per_file` random row groups (blocks of
+    consecutive rows, drawn with `seed`) are read from each file, reading only the text
+    column. This gives a spread-out sample of a dataset whose files are sorted (by
+    forum, for example), where its first rows would not be representative.
+    """
+    column = cfg.get("text_column", "text")
+    split = cfg.get("split", "train")
+    if cfg.get("blocks_per_file"):
+        texts = _sample_blocks(cfg, column, split)
+        return iter(texts), len(texts)
+
+    from datasets import load_dataset
+
+    rows = load_dataset(
+        cfg["dataset"],
+        name=cfg.get("dataset_config"),
+        revision=cfg.get("dataset_revision"),
+        split=split,
+        streaming=True,
+    )
+    splits = rows.info.splits
+    n_rows = splits[split].num_examples if splits and split in splits else None
+    return (row[column] for row in rows), n_rows
+
+
+def _sample_blocks(cfg, column, split):
+    import random
+    from concurrent.futures import ThreadPoolExecutor
+
+    import pyarrow.parquet as pq
+    from huggingface_hub import HfApi, HfFileSystem
+    from tqdm import tqdm
+
+    dataset, revision = cfg["dataset"], cfg.get("dataset_revision")
+    prefix = cfg.get("file_prefix") or f"{cfg['dataset_config']}/{split}-"
+    files = sorted(
+        f
+        for f in HfApi().list_repo_files(
+            dataset, repo_type="dataset", revision=revision
+        )
+        if f.startswith(prefix) and f.endswith(".parquet")
+    )
+    assert files, f"No parquet files named {prefix}*.parquet in {dataset}"
+    root = f"datasets/{dataset}" + (f"@{revision}" if revision else "")
+    fs = HfFileSystem()
+
+    def read(path):
+        # A generator per file keeps the choice independent of the thread order.
+        rng = random.Random(f"{cfg.get('seed', 0)}-{path}")
+        with fs.open(f"{root}/{path}", "rb") as handle:
+            parquet = pq.ParquetFile(handle)
+            n = parquet.metadata.num_row_groups
+            blocks = rng.sample(range(n), min(cfg["blocks_per_file"], n))
+            tables = [parquet.read_row_group(b, columns=[column]) for b in blocks]
+        return [t for table in tables for t in table.column(column).to_pylist() if t]
+
+    with ThreadPoolExecutor(cfg.get("workers", 16)) as pool:
+        per_file = list(
+            tqdm(
+                pool.map(read, files),
+                total=len(files),
+                desc="Reading blocks",
+                unit=" files",
+            )
+        )
+    return [text for texts in per_file for text in texts]
+
+
 def count_paragraphs(tokenizer, paragraphs, batch_size=64, max_paragraphs=None):
     if batch_size < 1 or (max_paragraphs is not None and max_paragraphs < 1):
         raise ValueError("Batch size and paragraph limit must be positive")
@@ -71,8 +158,9 @@ def _remap_processor(processor, mapping):
 def reduce_tokenizer(tokenizer, selected_ids, required_ids=()):
     """Keep only some vocabulary pieces of a fast BPE, WordPiece or Unigram tokenizer.
 
-    Besides the selected and required IDs, every special token, every one-character
-    piece (and byte-fallback piece) and, for BPE, every piece the merges need is kept.
+    Besides the selected and required IDs, every special token, every byte-fallback
+    piece and, for BPE, every piece the merges need is kept. Characters whose piece is
+    not selected are encoded as bytes, or as the unknown token without byte fallback.
     """
     from tokenizers import Tokenizer
 
@@ -100,14 +188,15 @@ def reduce_tokenizer(tokenizer, selected_ids, required_ids=()):
         keep_ids.add(vocab[model["unk_token"]])
     if model.get("unk_id") is not None:
         keep_ids.add(model["unk_id"])
-    # Keep every base character and fallback byte, including rare scripts. This
-    # preserves the tokenizer's ability to represent arbitrary input text.
-    prefix = model.get("continuing_subword_prefix") or ""
+    # Keep the byte pieces (a few hundred), so that a character whose own piece was
+    # dropped is still encoded as bytes instead of being lost: the `<0xNN>` fallback
+    # pieces, or, for a byte-level BPE, its one-character base pieces.
+    byte_level = "ByteLevel" in json.dumps(state.get("pre_tokenizer"))
     keep_ids.update(
         i
         for token, i in vocab.items()
-        if len(token.removeprefix(prefix)) == 1
-        or re.fullmatch(r"<0x[0-9A-Fa-f]{2}>", token)
+        if re.fullmatch(r"<0x[0-9A-Fa-f]{2}>", token)
+        or (byte_level and len(token) == 1)
     )
 
     # Post-processors may refer to tokens not marked special in tokenizer config.

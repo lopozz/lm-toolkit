@@ -1,0 +1,15 @@
+# Italian discussion-board posts from TestiMole (468.7M posts in 537 parquet files,
+# sorted by forum). https://huggingface.co/datasets/mrinaldi/TestiMole
+# Usage: select_language_vocabulary.py --config-path configs/ds/text/testimole-forums-ita.yml
+# Gated (automatic approval): log in with `huggingface-cli login` and accept the terms
+# on the dataset page first.
+dataset: mrinaldi/TestiMole
+dataset_config: forums
+split: train
+text_column: text
+
+# The files are sorted by forum, so reading from the start would only see a few
+# forums. Read this many random blocks of 1,000 posts from every file instead
+# (537 files -> about 537,000 posts; reads about 2 MB per file). `seed` fixes the draw.
+blocks_per_file: 1
+seed: 0

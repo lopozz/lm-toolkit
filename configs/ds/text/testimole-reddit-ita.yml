@@ -1,0 +1,11 @@
+# WARNING: do not use. In the published data every comment's `text` is an empty string
+# (checked on all 4,192,526 rows), so there is nothing to count.
+# Italian Reddit comments from TestiMole (4.2M comments, scraped in 2024).
+# https://huggingface.co/datasets/mrinaldi/TestiMole
+# Usage: select_language_vocabulary.py --config-path configs/ds/text/testimole-reddit-ita.yml
+# Gated (automatic approval): log in with `huggingface-cli login` and accept the terms
+# on the dataset page first. Only the `reddit` configuration is streamed.
+dataset: mrinaldi/TestiMole
+dataset_config: reddit
+split: train
+text_column: text

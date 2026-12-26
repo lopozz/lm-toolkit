@@ -1,8 +1,9 @@
 """Select Language Vocabulary using paragraph frequency, without training.
 
 Counts, for each token ID, the nonempty paragraphs containing it (at most once
-per paragraph). Each nonempty line of a text row is a paragraph. Dataset, split
-and text column come from the dataset config. The frequency threshold is applied
+per paragraph). Each nonempty line of a text row is a paragraph. Dataset, split,
+text column and optional block sampling (see lm_toolkit.vocabulary.load_texts) come
+from the dataset config. The frequency threshold is applied
 later, by scripts/export/load_what_you_need.py.
 
     uv run python scripts/data/select_language_vocabulary.py \
@@ -47,12 +48,9 @@ def main():
     args = parse_args()
 
     import yaml
-    from datasets import load_dataset
     from tqdm import tqdm
     from transformers import AutoTokenizer
-    from lm_toolkit.vocabulary import (
-        count_paragraphs,
-    )
+    from lm_toolkit.vocabulary import count_paragraphs, load_texts
 
     cfg = yaml.safe_load(args.config_path.read_text(encoding="utf-8"))
 
@@ -60,20 +58,16 @@ def main():
     tokenizer = AutoTokenizer.from_pretrained(
         model, revision=args.revision, use_fast=True
     )
-    rows = load_dataset(
-        cfg["dataset"],
-        name=cfg.get("dataset_config"),
-        revision=cfg.get("dataset_revision"),
-        split=cfg.get("split", "train"),
-        streaming=True,
-    )
-    column = cfg.get("text_column", "text")
-    lines = tqdm(
-        (line for row in rows for line in row[column].splitlines()),
-        total=args.max_paragraphs,
-        desc="Counting lines",
-        unit=" lines",
-    )
+    texts, n_rows = load_texts(cfg)
+    if args.max_paragraphs is None:
+        # The whole dataset is read: its row count gives a real progress bar and the
+        # time left. A line count has no known total.
+        texts = tqdm(texts, total=n_rows, desc="Counting rows", unit=" rows")
+    lines = (line for text in texts for line in text.splitlines())
+    if args.max_paragraphs is not None:
+        lines = tqdm(
+            lines, total=args.max_paragraphs, desc="Counting lines", unit=" lines"
+        )
     counts, total = count_paragraphs(
         tokenizer, lines, args.batch_size, args.max_paragraphs
     )
