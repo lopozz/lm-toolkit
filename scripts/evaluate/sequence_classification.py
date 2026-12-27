@@ -39,8 +39,17 @@ def parse_args():
     )
     args = parser.parse_args()
     # A run of scripts/train/sequence_classification.py says which task it was trained for.
-    saved = Path(args.model) / "config.yaml"
-    if saved.exists():
+    # (next to the run's checkpoint-N folders, or in the model folder itself).
+    model = Path(args.model)
+    saved = next(
+        (
+            f
+            for f in (model / "config.yaml", model.parent / "config.yaml")
+            if f.exists()
+        ),
+        None,
+    )
+    if saved:
         trained = yaml.safe_load(saved.read_text())["dataset"]["name"]
         assert args.tasks == [trained], (
             f"{args.model} was trained on {trained}, not {args.tasks}"

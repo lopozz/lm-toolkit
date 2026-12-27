@@ -156,8 +156,9 @@ Score a trained classification model on its task (results are cached under `resu
 
 ```bash
 uv run python scripts/evaluate/sequence_classification.py \
-  --model <run folder> --tasks IronITA --device cuda
-uv run python scripts/evaluate/token_classification.py --model <run folder> --device cuda
+  --model <run folder>/checkpoint-<step> --tasks IronITA --device cuda
+uv run python scripts/evaluate/token_classification.py \
+  --model <run folder>/checkpoint-<step> --device cuda
 ```
 
 Turn a LoRA checkpoint into GGUF models:
@@ -179,7 +180,7 @@ uv run python scripts/train/search_hyperparameters.py \
   fixed.model=dbmdz/bert-base-italian-xxl-uncased
 ```
 
-This one is a 9-trial grid over the learning rate and the seed. The table of trials is
+This one is a 9-trial grid over the learning rate and the seed. A classification trial keeps only its scores (`trainer_state.json`), not the model, so its score is the last epoch's; to keep a model, train with the best settings and `training.save_strategy=epoch`. The table of trials is
 `outputs/optuna/<study>/trials.csv`. Run the same command again to resume. The configs for
 the causal LM (`search_mobile_actions_*.yaml`, `search_xlam_*.yaml`) work the same way;
 `search_token_classification.yaml` is the one for UPOS and events.

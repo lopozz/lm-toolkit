@@ -15,6 +15,10 @@ fixed:
   dataset:
     name: ???   # ISDT, PoSTWITA, EVENTI or FACTA
   model: ???
+  # Only the scores are kept (trainer_state.json), not the models: the score of a trial is the
+  # last epoch's, because the trainer cannot load the best epoch without saving checkpoints.
+  training.save_strategy: "no"
+  training.load_best_model_at_end: false
 
 space:
   training.learning_rate: {values: [2.0e-5, 3.0e-5, 5.0e-5]}

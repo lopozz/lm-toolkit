@@ -25,6 +25,7 @@ training:
   save_strategy: epoch
   save_total_limit: 1   # the best checkpoint and, if it is another one, the last
   load_best_model_at_end: true   # the epoch with the best test score
+  save_only_model: true   # no optimizer state in the checkpoints: training is never resumed
   metric_for_best_model: score
 
   # One folder per run, named by the start time: runs never mix. For a sweep, set it:

@@ -6,14 +6,19 @@
 
 The config (configs/train/token_classification.yaml) says everything about the run; the key=value
 arguments are Hydra overrides of it. The model is trained on the `train` split and scored
-on the `test` split after every epoch (`trainer_state.json`, which the search reads). The
-epoch with the best `score` of the task (accuracy, or span F1 for EVENTI) is saved to `training.output_dir`, together with this run's
-`config.yaml`; the checkpoints of the epochs are deleted. Every parameter is trained, embeddings included, unless `freeze_embeddings`
-is set.
+on the `test` split after every epoch; the `score` of the task is the accuracy, or the span F1
+for EVENTI. Every parameter is trained, embeddings included, unless `freeze_embeddings` is set.
+
+The output is what the trainer saves (`training.save_strategy`), as in causal_lm.py: the
+`checkpoint-*` folders of `training.output_dir` (the best epoch and the last one; the
+`trainer_state.json` of a checkpoint names the best, `best_model_checkpoint`), next to this
+run's `config.yaml`. With `training.save_strategy: "no"` (the hyperparameter search sets it)
+there are no checkpoints, only `trainer_state.json` and `config.yaml`, and the score is the
+last epoch's: the trainer cannot load the best epoch then (`training.load_best_model_at_end`
+is false).
 """
 
 import argparse
-import shutil
 from pathlib import Path
 
 import numpy as np
@@ -110,14 +115,14 @@ def main():
         compute_metrics=compute_metrics,
         processing_class=tokenizer,
     )
-    trainer.train()
-    print(f"Best test score: {trainer.evaluate()['eval_score']:.4f}")
-    trainer.save_state()  # trainer_state.json: the search reads the last evaluation
-    trainer.save_model(output)
-    tokenizer.save_pretrained(output)
+    output.mkdir(parents=True, exist_ok=True)
     (output / "config.yaml").write_text(yaml.safe_dump(composed, sort_keys=False))
-    for checkpoint in output.glob("checkpoint-*"):
-        shutil.rmtree(checkpoint)
+    trainer.train()
+    print(f"Test score: {trainer.evaluate()['eval_score']:.4f}")
+    # With checkpoints, the trainer_state.json of each is in it. Without them (the
+    # searches) the history of the evaluations goes to the output folder.
+    if training.save_strategy.value == "no":
+        trainer.save_state()
     print(f"Saved {output}")
 
 
