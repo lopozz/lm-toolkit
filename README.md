@@ -118,6 +118,87 @@ http://127.0.0.1:8080/v1
 ```
 
 
+## 🏋️ Train
+
+Three scripts, one for each kind of model head. Each reads one YAML (any key can be
+overridden with `key=value`), takes its data from a name in that YAML and writes the model
+to `training.output_dir`.
+
+| Script | Trains | Config | Data |
+|---|---|---|---|
+| `scripts/train/causal_lm.py` | a causal LM with LoRA (Unsloth) | `configs/train/functiongemma_mobile_actions.yaml`, `functiongemma_xlam.yaml` | `dataset.config`: a benchmark config in `configs/ds/text/` (`mobile-actions.yml`, `xlam.yml`) |
+| `scripts/train/sequence_classification.py` | an encoder, full fine-tuning | `configs/train/sequence_classification.yaml` | `dataset.name`: `IronITA`, `HaSpeeDe2`, `SENTIPOLC`, `TextualEntailment` |
+| `scripts/train/token_classification.py` | an encoder for UPOS tagging, full fine-tuning | `configs/train/token_classification.yaml` | `dataset.name`: `ISDT`, `PoSTWITA` |
+
+```bash
+uv run python scripts/train/sequence_classification.py \
+  --config-path configs/train/sequence_classification.yaml \
+  dataset.name=IronITA model=dbmdz/bert-base-italian-xxl-uncased training.seed=0
+
+uv run python scripts/train/token_classification.py \
+  dataset.name=ISDT model=jhu-clsp/mmBERT-base
+```
+
+The classification tasks are classes in `lm_toolkit/tasks/sequence_classification/` and
+`lm_toolkit/tasks/token_classification/`, with mteb metadata and a pinned dataset revision.
+Adding a task means adding a class and registering it. The two classification scripts train on
+the `train` split and score the `test` split after every epoch, and they keep the best epoch.
+Because `test` also picks the epoch and the learning rate, the scores are a little optimistic:
+use them to compare models that were trained the same way.
+
+Score a trained classification model on its task (results are cached under `results/`):
+
+```bash
+uv run python scripts/evaluate/sequence_classification.py \
+  --model <run folder> --tasks IronITA --device cuda
+uv run python scripts/evaluate/token_classification.py --model <run folder> --device cuda
+```
+
+Turn a LoRA checkpoint into GGUF models:
+
+```bash
+uv run python scripts/export/gguf.py outputs/trainer_output/<run>/checkpoint-<step>
+```
+
+## 🔎 Hyperparameter search
+
+`scripts/train/search_hyperparameters.py` runs a training script once per trial, with Optuna
+choosing the settings. It works with any of the three scripts: a trial config only needs a
+`training` section, and the run must leave a `trainer_state.json` in `training.output_dir`.
+
+```bash
+uv run python scripts/train/search_hyperparameters.py \
+  --config-path configs/train/search_sequence_classification.yaml \
+  study=ironita-dbmdz fixed.dataset.name=IronITA \
+  fixed.model=dbmdz/bert-base-italian-xxl-uncased
+```
+
+This one is a 9-trial grid over the learning rate and the seed. The table of trials is
+`outputs/optuna/<study>/trials.csv`. Run the same command again to resume. The configs for
+the causal LM (`search_mobile_actions_*.yaml`, `search_xlam_*.yaml`) work the same way;
+`search_token_classification.yaml` is the one for POS.
+
+## ✂️ Reduce a vocabulary
+
+Following [Load What You Need](https://aclanthology.org/2020.sustainlp-1.16/): keep only the tokens a
+language uses, and shrink the embedding matrix with them. Two steps.
+
+```bash
+# 1. Count, for each token, the share of lines of a corpus that contain it.
+uv run python scripts/data/select_language_vocabulary.py \
+  --model jhu-clsp/mmBERT-base --config-path configs/ds/text/wikipedia-ita.yml
+
+# 2. Keep the tokens that pass the threshold; several count files are merged (the maximum
+#    frequency of each token counts). --keep-head keeps the masked-LM head.
+uv run python scripts/export/load_what_you_need.py \
+  --model jhu-clsp/mmBERT-base --token-stats outputs/vocabulary/<counts>.json \
+  --keep-head --output models/mmbert-base-ita-reduced
+```
+
+The default threshold is 0.005% of the lines (`--min-paragraph-frequency`), with a lower
+one for emoji (`--min-emoji-frequency`). The script prints the reduction in tokens and
+parameters. Evaluate the result with `scripts/evaluate/evaluate_mteb.py --model <folder>`.
+
 ## 💧 Liquid AI Audio Models
 
 The Liquid audio server (`llama-liquid-audio-server`) is built from a llama.cpp

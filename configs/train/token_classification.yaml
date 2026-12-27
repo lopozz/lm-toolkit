@@ -26,6 +26,6 @@ training:
   metric_for_best_model: accuracy
 
   # One folder per run, named by the start time: runs never mix. For a seed sweep, set it:
-  #   training.output_dir=outputs/pos/mmBERT-base-ISDT-seed1 training.seed=1
-  output_dir: outputs/pos/${now:%Y-%m-%d_%H-%M-%S}
+  #   training.output_dir=outputs/token_classification/mmBERT-base-ISDT-seed1 training.seed=1
+  output_dir: outputs/token_classification/${now:%Y-%m-%d_%H-%M-%S}
   report_to: none
