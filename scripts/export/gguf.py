@@ -1,6 +1,6 @@
-"""Turn the best checkpoint of a training run into quantized GGUF models.
+"""Turn one checkpoint (a LoRA adapter) of a training run into quantized GGUF models.
 
-    uv run python scripts/export/gguf.py outputs/trainer_output/<run>
+    uv run python scripts/export/gguf.py outputs/trainer_output/<run>/checkpoint-<step>
 
 Steps, all done by llama.cpp's own tools:
     1. `convert_lora_to_gguf.py`  adapter checkpoint        -> adapter.gguf
@@ -29,7 +29,7 @@ BINARIES = ("llama-export-lora", "llama-quantize")
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument(
-        "run", type=Path, help="Folder of a run, with `checkpoint-*` inside."
+        "model", type=Path, help="The `checkpoint-*` folder of the LoRA adapter."
     )
     parser.add_argument(
         "--quant",
@@ -51,22 +51,6 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def best_checkpoint(run: Path) -> Path:
-    """The checkpoint the Trainer kept as the best, else the last one."""
-    checkpoints = sorted(
-        run.glob("checkpoint-*"), key=lambda p: int(p.name.split("-")[1])
-    )
-    if not checkpoints:
-        sys.exit(f"No `checkpoint-*` folder in {run}.")
-    # The state of the last checkpoint knows the best one. The path stored in it is the
-    # one of the machine and moment of the run, so only its folder name is used.
-    state = json.loads((checkpoints[-1] / "trainer_state.json").read_text())
-    best = state.get("best_model_checkpoint")
-    if best and (run / Path(best).name).is_dir():
-        return run / Path(best).name
-    return checkpoints[-1]
-
-
 def run_step(title: str, command: list[object]) -> None:
     print(f"\n== {title}\n   {' '.join(map(str, command))}", flush=True)
     subprocess.run([str(part) for part in command], check=True)
@@ -83,7 +67,10 @@ def main() -> None:
             f"  cmake --build {llama / 'build'} --target {' '.join(BINARIES)} -j"
         )
 
-    checkpoint = best_checkpoint(args.run)
+    checkpoint = args.model
+    assert (checkpoint / "adapter_config.json").exists(), (
+        f"{checkpoint} is not an adapter checkpoint (no adapter_config.json)"
+    )
     adapter_config = json.loads((checkpoint / "adapter_config.json").read_text())
     base_id = adapter_config["base_model_name_or_path"]
     name = base_id.split("/")[-1] + (f"-{args.suffix}" if args.suffix else "")
