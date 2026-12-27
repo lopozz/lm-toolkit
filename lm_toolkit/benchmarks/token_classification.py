@@ -1,11 +1,11 @@
-"""Evaluation-only POS benchmarks using the shared model/task result cache."""
+"""Evaluation-only token-classification benchmarks (POS, events) using the shared
+model/task result cache."""
 
 import json
 from copy import copy
 from pathlib import Path
 
 from lm_toolkit.cache import ResultCache
-from lm_toolkit.tasks.token_classification.base import UniversalDependenciesPOS
 
 
 def predict_words(model, tokenizer, dataset, batch_size, max_length, device):
@@ -58,7 +58,7 @@ def load_model(model_name, revision, max_length, device):
     )
     if loading.get("missing_keys") or loading.get("mismatched_keys"):
         raise ValueError(
-            "Checkpoint is incomplete; evaluation requires an already trained POS head"
+            "Checkpoint is incomplete; evaluation requires an already trained head"
         )
     limits = [
         value
@@ -76,7 +76,7 @@ def load_model(model_name, revision, max_length, device):
 
 def evaluate_token_classification(
     model: str,
-    tasks: list[UniversalDependenciesPOS],
+    tasks: list,
     results_dir: str | Path = "results",
     overwrite_strategy: str = "only-missing",
     revision: str | None = None,
@@ -126,10 +126,11 @@ def evaluate_token_classification(
         if not len(run_task.dataset):
             raise ValueError(f"{name}: cannot evaluate an empty dataset")
         observed = {label for row in run_task.dataset["labels"] for label in row}
+        observed -= set(task.ignored)
         label_names = set(loaded_model.config.id2label.values())
         if unknown := label_names - set(task.labels):
             raise ValueError(
-                f"Checkpoint id2label contains invalid UPOS names: {sorted(unknown)}"
+                f"Checkpoint id2label contains invalid label names: {sorted(unknown)}"
             )
         if missing := observed - label_names:
             raise ValueError(

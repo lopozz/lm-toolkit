@@ -1,19 +1,19 @@
-# Learning rate x seed grid (9 trials) for UPOS tagging on one treebank and one model.
-# Study, treebank and model are mandatory overrides:
+# Learning rate x seed grid (9 trials) for token classification on one task and one model.
+# Study, task and model are mandatory overrides:
 #   uv run python scripts/train/search_hyperparameters.py \
 #     --config-path configs/train/search_token_classification.yaml \
 #     study=isdt-dbmdz fixed.dataset.name=ISDT \
 #     fixed.model=dbmdz/bert-base-italian-xxl-uncased
-# The best learning rate is the one with the best mean accuracy over the seeds (outputs/optuna/<study>/trials.csv).
+# The best learning rate is the one with the best mean score over the seeds (outputs/optuna/<study>/trials.csv).
 study: ???
 script: scripts/train/token_classification.py
 train_config: configs/train/token_classification.yaml
-objective: eval_accuracy   # word accuracy on the test split
+objective: eval_score   # accuracy (UPOS, FACTA) or span F1 (EVENTI) on the test split
 sampler: grid
 
 fixed:
   dataset:
-    name: ???   # ISDT or PoSTWITA
+    name: ???   # ISDT, PoSTWITA, EVENTI or FACTA
   model: ???
 
 space:

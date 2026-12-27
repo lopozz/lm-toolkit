@@ -128,7 +128,7 @@ to `training.output_dir`.
 |---|---|---|---|
 | `scripts/train/causal_lm.py` | a causal LM with LoRA (Unsloth) | `configs/train/functiongemma_mobile_actions.yaml`, `functiongemma_xlam.yaml` | `dataset.config`: a benchmark config in `configs/ds/text/` (`mobile-actions.yml`, `xlam.yml`) |
 | `scripts/train/sequence_classification.py` | an encoder, full fine-tuning | `configs/train/sequence_classification.yaml` | `dataset.name`: `IronITA`, `HaSpeeDe2`, `SENTIPOLC`, `TextualEntailment` |
-| `scripts/train/token_classification.py` | an encoder for UPOS tagging, full fine-tuning | `configs/train/token_classification.yaml` | `dataset.name`: `ISDT`, `PoSTWITA` |
+| `scripts/train/token_classification.py` | an encoder for UPOS tagging or events, full fine-tuning | `configs/train/token_classification.yaml` | `dataset.name`: `ISDT`, `PoSTWITA`, `EVENTI`, `FACTA` |
 
 ```bash
 uv run python scripts/train/sequence_classification.py \
@@ -145,6 +145,12 @@ Adding a task means adding a class and registering it. The two classification sc
 the `train` split and score the `test` split after every epoch, and they keep the best epoch.
 Because `test` also picks the epoch and the learning rate, the scores are a little optimistic:
 use them to compare models that were trained the same way.
+
+`EVENTI` (event detection, scored with the strict span F1) and `FACTA` (event factuality,
+scored with the accuracy on the event tokens) read private Hub datasets made by
+`scripts/data/convert_event_corpora.py` from the EVALITA corpora (the data cannot be
+redistributed without permission). Log in with `hf auth login` first. Their training data has
+a `source` column; to train on some parts only, add for example `+dataset.train_sources=[fbk]`.
 
 Score a trained classification model on its task (results are cached under `results/`):
 
@@ -176,7 +182,7 @@ uv run python scripts/train/search_hyperparameters.py \
 This one is a 9-trial grid over the learning rate and the seed. The table of trials is
 `outputs/optuna/<study>/trials.csv`. Run the same command again to resume. The configs for
 the causal LM (`search_mobile_actions_*.yaml`, `search_xlam_*.yaml`) work the same way;
-`search_token_classification.yaml` is the one for POS.
+`search_token_classification.yaml` is the one for UPOS and events.
 
 ## ✂️ Reduce a vocabulary
 

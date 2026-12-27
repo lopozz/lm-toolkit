@@ -1,10 +1,14 @@
-# Fine-tune an encoder for UPOS tagging (scripts/train/token_classification.py), full fine-tuning.
+# Fine-tune an encoder for token classification (scripts/train/token_classification.py), full
+# fine-tuning: UPOS tagging (ISDT, PoSTWITA) or events (EVENTI, FACTA).
 # The defaults follow the mmBERT paper's fine-tuning sweep (best lr 2e-5 to 3e-5, batch 32,
 # warmup 0.06) and its model card; they are not tuned for this task.
 model: jhu-clsp/mmBERT-base
 revision: null
 dataset:
-  name: ISDT   # ISDT or PoSTWITA: one treebank per run, trained on its train split, scored on its test split
+  name: ISDT   # ISDT, PoSTWITA, EVENTI or FACTA: one task per run, trained on its train split, scored on its test split
+  # EVENTI and FACTA come from private Hub datasets (log in first). To train on some parts
+  # of the training data only, add the keys of their `source` column on the command line:
+  #   +dataset.train_sources=[fbk]   (EVENTI: fbk, ilc; FACTA has the single source fact-ita-bank)
 max_length: 256   # sentences are cut after this many sub-tokens (the pieces the tokenizer makes)
 freeze_embeddings: false   # true: the embedding matrix stays as it is
 
@@ -23,7 +27,7 @@ training:
   save_strategy: epoch
   save_total_limit: 1   # the best checkpoint and, if it is another one, the last
   load_best_model_at_end: true   # the epoch with the best test accuracy
-  metric_for_best_model: accuracy
+  metric_for_best_model: score   # accuracy for UPOS and FACTA, span F1 for EVENTI
 
   # One folder per run, named by the start time: runs never mix. For a seed sweep, set it:
   #   training.output_dir=outputs/token_classification/mmBERT-base-ISDT-seed1 training.seed=1

@@ -1,9 +1,11 @@
 """Named token-classification benchmarks, selected through dataset configs."""
 
+from .eventi import EVENTI
+from .facta import FACTA
 from .isdt import ISDT
 from .postwita import PoSTWITA
 
-TASKS = {task.metadata.name: task for task in (ISDT, PoSTWITA)}
+TASKS = {task.metadata.name: task for task in (ISDT, PoSTWITA, EVENTI, FACTA)}
 
 
 def build_tasks(config: dict) -> list:
@@ -29,4 +31,4 @@ def build_tasks(config: dict) -> list:
     return selected
 
 
-__all__ = ["ISDT", "PoSTWITA", "TASKS", "build_tasks"]
+__all__ = ["EVENTI", "FACTA", "ISDT", "PoSTWITA", "TASKS", "build_tasks"]

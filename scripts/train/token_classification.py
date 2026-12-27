@@ -1,4 +1,5 @@
-"""Fine-tune an encoder for Italian UPOS tagging on one Universal Dependencies treebank.
+"""Fine-tune an encoder for Italian token classification on one task: UPOS tagging
+(Universal Dependencies treebanks ISDT and PoSTWITA) or events (EVENTI, FACTA).
 
     uv run python scripts/train/token_classification.py --config-path configs/train/token_classification.yaml \
       model=jhu-clsp/mmBERT-base dataset.name=ISDT training.seed=0
@@ -6,7 +7,7 @@
 The config (configs/train/token_classification.yaml) says everything about the run; the key=value
 arguments are Hydra overrides of it. The model is trained on the `train` split and scored
 on the `test` split after every epoch (`trainer_state.json`, which the search reads). The
-epoch with the best accuracy is saved to `training.output_dir`, together with this run's
+epoch with the best `score` of the task (accuracy, or span F1 for EVENTI) is saved to `training.output_dir`, together with this run's
 `config.yaml`; the checkpoints of the epochs are deleted. Every parameter is trained, embeddings included, unless `freeze_embeddings`
 is set.
 """
@@ -17,7 +18,6 @@ from pathlib import Path
 
 import numpy as np
 import yaml
-from sklearn.metrics import accuracy_score
 from transformers import (
     AutoModelForTokenClassification,
     AutoTokenizer,
@@ -79,7 +79,8 @@ def main():
             for word_id in encoded.word_ids(batch_index=i):
                 # Only the first sub-token of a word is labelled, as in evaluation.
                 first = word_id is not None and word_id != previous
-                row.append(label2id[tags[word_id]] if first else -100)
+                keep = first and tags[word_id] not in dataset.ignored
+                row.append(label2id[tags[word_id]] if keep else -100)
                 previous = word_id
             label_ids.append(row)
         encoded["labels"] = label_ids
@@ -91,9 +92,14 @@ def main():
     )
 
     def compute_metrics(prediction):
-        logits, labels = prediction
-        predicted = np.argmax(logits, axis=-1)[labels != -100]
-        return {"accuracy": accuracy_score(labels[labels != -100], predicted)}
+        logits, label_ids = prediction
+        predicted = np.argmax(logits, axis=-1)
+        gold_sequences, predicted_sequences = [], []
+        for gold_row, predicted_row in zip(label_ids, predicted, strict=True):
+            keep = gold_row != -100
+            gold_sequences.append([labels[i] for i in gold_row[keep]])
+            predicted_sequences.append([labels[i] for i in predicted_row[keep]])
+        return dataset.score_labels(gold_sequences, predicted_sequences)
 
     trainer = Trainer(
         model=model,
@@ -105,7 +111,7 @@ def main():
         processing_class=tokenizer,
     )
     trainer.train()
-    print(f"Best test accuracy: {trainer.evaluate()['eval_accuracy']:.4f}")
+    print(f"Best test score: {trainer.evaluate()['eval_score']:.4f}")
     trainer.save_state()  # trainer_state.json: the search reads the last evaluation
     trainer.save_model(output)
     tokenizer.save_pretrained(output)
