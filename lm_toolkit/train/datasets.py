@@ -1,4 +1,4 @@
-"""Training datasets for `scripts/train/unsloth_lora_finetune.py`.
+"""Training datasets for `scripts/train/causal_lm.py`.
 
 A training dataset knows how to load its (train, validation) rows, how to turn a row
 into the text the SFT trainer reads, and which extra metrics to compute during the

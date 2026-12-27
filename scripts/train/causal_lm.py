@@ -18,7 +18,7 @@ the best one. Without checkpoints, `trainer_state.json` is written to the output
 
 Examples
 --------
-    uv run python scripts/train/unsloth_lora_finetune.py \
+    uv run python scripts/train/causal_lm.py \
         --config-path configs/train/functiongemma_mobile_actions.yaml
 
 Another model and dataset: a config with
@@ -46,8 +46,7 @@ import yaml
 from transformers import EarlyStoppingCallback
 from trl import SFTTrainer
 
-from lm_toolkit.train import TRAIN_DATASETS
-from lm_toolkit.train.config import TrainConfig, compose_config
+from lm_toolkit.train.config import CausalLMTrainConfig, compose_config
 
 
 def parse_args() -> argparse.Namespace:
@@ -68,9 +67,9 @@ def main() -> None:
     started = time.perf_counter()
     args = parse_args()
     composed = compose_config(args.config_path, args.overrides)
-    config = TrainConfig.model_validate(composed)
+    config = CausalLMTrainConfig.model_validate(composed)
     run_name = config.training.run_name  # None: the tracker names the run
-    dataset_class = TRAIN_DATASETS[config.dataset.name]
+    dataset_class = config.datasets()[config.dataset.name]
     dataset = dataset_class(**config.dataset_parameters(dataset_class))
 
     model, tokenizer = FastLanguageModel.from_pretrained(

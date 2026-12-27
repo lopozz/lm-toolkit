@@ -9,7 +9,7 @@ The training script takes `--config-path`, and at the end writes `trainer_state.
 
     study: my-study                  # Optuna study, also the prefix of the run names (<study>-t000, ...)
     project: my-project              # Trackio project of the runs (default: the study)
-    script: scripts/train/unsloth_lora_finetune.py   # the training script of a trial
+    script: scripts/train/causal_lm.py   # the training script of a trial
     train_config: configs/train/functiongemma_mobile_actions.yaml
     sampler: tpe                     # tpe | random | grid
     n_trials: 20                     # trials of each call; grid: default is the whole grid
@@ -28,7 +28,7 @@ A range is `low`/`high` (`log: true` to sample the exponent; `type: int` for
 integers). `grid` needs `values` for every parameter, and tries every combination
 once. Every trial gets its own training config, written to
 `<output-dir>/<study>/trial-NNN.yaml`: the base config with `fixed` and the sampled
-values applied (a wrong path or value fails at the start, before any trial runs). The
+values applied (a wrong path or value fails when the training script starts the trial). The
 metrics a trial can be scored on are the keys of its last evaluation in `log_history`:
 `eval_loss`, plus those of the dataset (`eval_strict_accuracy`,
 `eval_lenient_accuracy`, `eval_name_accuracy`; the scores of the training rows are
@@ -67,7 +67,7 @@ from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
-from lm_toolkit.train.config import TrainConfig, compose_config
+from lm_toolkit.train.config import compose_config
 
 MINIMIZED = ("eval_loss",)
 
@@ -93,9 +93,6 @@ class ParamSpace(BaseModel):
         if (self.values is None) == (not is_range):
             raise ValueError("give either `values` or both `low` and `high`")
         return self
-
-    def first(self) -> Any:
-        return self.values[0] if self.values is not None else self.low
 
 
 class SearchConfig(BaseModel):
@@ -143,11 +140,10 @@ def parse_args() -> argparse.Namespace:
 
 def trial_config(base: DictConfig, settings: dict[str, Any]) -> DictConfig:
     """A copy of the training config `base` with `settings` (dotted paths) applied.
-    It must be a valid `TrainConfig`: a wrong key or value fails here."""
+    The training script validates it when the trial starts."""
     config = copy.deepcopy(base)
     for key, value in settings.items():
         OmegaConf.update(config, key, value)
-    TrainConfig.model_validate(OmegaConf.to_container(config, resolve=True))
     return config
 
 
@@ -175,12 +171,6 @@ def main() -> None:
         compose_config(args.config_path, args.overrides)
     )
     base = OmegaConf.create(compose_config(search.train_config))
-
-    # A wrong path or value in `fixed` or `space` fails here, before any trial runs.
-    trial_config(
-        base,
-        {**search.fixed, **{key: spec.first() for key, spec in search.space.items()}},
-    )
 
     # Our own lines report the trials; Optuna's would repeat them (and print a
     # traceback for a crashed run).

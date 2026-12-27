@@ -21,6 +21,13 @@ def evaluate(
 
         return evaluate_token_classification(model=model, tasks=tasks, **kwargs)
 
+    if benchmark == "sequence_classification":
+        from lm_toolkit.benchmarks.sequence_classification import (
+            evaluate_sequence_classification,
+        )
+
+        return evaluate_sequence_classification(model=model, tasks=tasks, **kwargs)
+
     if benchmark == "tool_call":
         return evaluate_tool_call(
             model=model,

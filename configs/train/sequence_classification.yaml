@@ -1,0 +1,33 @@
+# Fine-tune an encoder for a sequence-classification task (scripts/train/sequence_classification.py),
+# full fine-tuning. `dataset.name` is a name of lm_toolkit/tasks/sequence_classification (IronITA,
+# HaSpeeDe2, SENTIPOLC, TextualEntailment); its class gives the data, the columns and the labels.
+# The defaults follow the POS runs (configs/train/token_classification.yaml); they are not tuned.
+# TextualEntailment has only 400 training pairs: give it `training.num_train_epochs=10`.
+dataset:
+  name: IronITA
+model: jhu-clsp/mmBERT-base
+revision: null
+max_length: 128   # texts are cut after this many sub-tokens (a tweet is about 60)
+freeze_embeddings: false   # true: the embedding matrix stays as it is
+
+# The arguments of transformers.TrainingArguments.
+training:
+  num_train_epochs: 5
+  per_device_train_batch_size: 32
+  per_device_eval_batch_size: 64
+  learning_rate: 3.0e-5
+  warmup_steps: 0.06   # below 1: a ratio of the steps
+  weight_decay: 0.01
+  bf16: true
+  seed: 0
+
+  eval_strategy: epoch
+  save_strategy: epoch
+  save_total_limit: 1   # the best checkpoint and, if it is another one, the last
+  load_best_model_at_end: true   # the epoch with the best test score
+  metric_for_best_model: score
+
+  # One folder per run, named by the start time: runs never mix. For a sweep, set it:
+  #   training.output_dir=outputs/sequence_classification/<name> training.seed=1
+  output_dir: outputs/sequence_classification/${now:%Y-%m-%d_%H-%M-%S}
+  report_to: none

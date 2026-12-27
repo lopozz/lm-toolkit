@@ -57,7 +57,8 @@ class UniversalDependenciesPOS:
     labels: ClassVar[tuple[str, ...]] = UPOS_LABELS
 
     def __init__(self, split: str = "test"):
-        if split not in self.metadata.eval_splits:
+        # `eval_splits` are the splits that are scored; training also loads `train`.
+        if split not in ("train", "dev", "test"):
             raise ValueError(f"Unsupported split {split!r} for {self.metadata.name}")
         self.split = split
         self.dataset: Dataset | None = None
@@ -80,6 +81,15 @@ class UniversalDependenciesPOS:
         )
         self.dataset = self.normalize(dataset)
         self.data_loaded = True
+
+    def splits(self) -> tuple[Dataset, Dataset]:
+        """The train and the test rows."""
+        rows = []
+        for split in ("train", "test"):
+            task = type(self)(split=split)
+            task.load_data()
+            rows.append(task.dataset)
+        return rows[0], rows[1]
 
     def normalize(self, dataset: Dataset) -> Dataset:
         required = {"sent_id", "tokens", "upos"}

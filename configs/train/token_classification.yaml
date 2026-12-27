@@ -1,0 +1,31 @@
+# Fine-tune an encoder for UPOS tagging (scripts/train/token_classification.py), full fine-tuning.
+# The defaults follow the mmBERT paper's fine-tuning sweep (best lr 2e-5 to 3e-5, batch 32,
+# warmup 0.06) and its model card; they are not tuned for this task.
+model: jhu-clsp/mmBERT-base
+revision: null
+dataset:
+  name: ISDT   # ISDT or PoSTWITA: one treebank per run, trained on its train split, scored on its test split
+max_length: 256   # sentences are cut after this many sub-tokens (the pieces the tokenizer makes)
+freeze_embeddings: false   # true: the embedding matrix stays as it is
+
+# The arguments of transformers.TrainingArguments.
+training:
+  num_train_epochs: 3
+  per_device_train_batch_size: 32
+  per_device_eval_batch_size: 32
+  learning_rate: 3.0e-5
+  warmup_steps: 0.06   # below 1: a ratio of the steps
+  weight_decay: 0.01
+  bf16: true
+  seed: 0
+
+  eval_strategy: epoch
+  save_strategy: epoch
+  save_total_limit: 1   # the best checkpoint and, if it is another one, the last
+  load_best_model_at_end: true   # the epoch with the best test accuracy
+  metric_for_best_model: accuracy
+
+  # One folder per run, named by the start time: runs never mix. For a seed sweep, set it:
+  #   training.output_dir=outputs/pos/mmBERT-base-ISDT-seed1 training.seed=1
+  output_dir: outputs/pos/${now:%Y-%m-%d_%H-%M-%S}
+  report_to: none

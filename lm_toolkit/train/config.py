@@ -1,4 +1,4 @@
-"""The config of a fine-tuning run (configs/train/*.yaml), read by scripts/train/unsloth_lora_finetune.py.
+"""The config of a fine-tuning run (configs/train/*.yaml), read by scripts/train/causal_lm.py.
 
 One YAML file describes a whole run: the model, the dataset and the settings of LoRA,
 the training and the evaluation. The defaults live here, on the fields,
@@ -8,23 +8,24 @@ trl.SFTConfig: its keys are the arguments of that class (so `eval_steps: 0.1` is
 evaluation every 10% of the run); that includes the tracking (`report_to`,
 `project`, `run_name`, `output_dir`, ...).
 
-    config = TrainConfig.from_yaml("configs/train/functiongemma_mobile_actions.yaml")
+    config = CausalLMTrainConfig.from_yaml("configs/train/functiongemma_mobile_actions.yaml")
     config.training.learning_rate
 
     # A variation of it, with Hydra overrides:
-    config = TrainConfig.from_yaml(
+    config = CausalLMTrainConfig.from_yaml(
         "configs/train/functiongemma_mobile_actions.yaml",
         ["training.learning_rate=1e-4", "lora.r=32"],
     )
 """
 
 from pathlib import Path
-from typing import Any
+from typing import Any, ClassVar
 
 import yaml
 from hydra import compose, initialize_config_dir
 from omegaconf import OmegaConf
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from transformers import TrainingArguments
 from trl import SFTConfig
 
 LINEAR_LAYERS = [
@@ -100,6 +101,67 @@ class Section(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class DatasetConfig(BaseModel):
+    """`name` is a key of the dataset registry of the training script (it says which);
+    the other keys are the parameters of that dataset class."""
+
+    model_config = ConfigDict(extra="allow")
+
+    name: str
+
+    @property
+    def params(self) -> dict[str, Any]:
+        return dict(self.model_extra or {})
+
+
+class BaseTrainConfig(Section):
+    """What every training config has: the model and `training`, the arguments of the
+    Hugging Face trainer. The hyperparameter search sets `training.output_dir`, `run_name`,
+    `project` and `report_to` and reads the `trainer_state.json` the run leaves there, so a
+    training script takes a config of this class (or of a subclass)."""
+
+    # The class `training` is built with; a subclass sets its own (trl.SFTConfig, ...).
+    training_class: ClassVar[type] = TrainingArguments
+
+    model: str = Field(description="Hugging Face id or local path of the model.")
+    dataset: DatasetConfig
+    training: TrainingArguments = Field(default_factory=TrainingArguments)
+
+    @classmethod
+    def datasets(cls) -> dict[str, type]:
+        """The dataset registry of the training script: a name -> class dictionary."""
+        raise NotImplementedError
+
+    @model_validator(mode="after")
+    def known_dataset(self) -> "BaseTrainConfig":
+        names = self.datasets()
+        if self.dataset.name not in names:
+            raise ValueError(
+                f"unknown dataset {self.dataset.name!r}; one of {sorted(names)}"
+            )
+        return self
+
+    @field_validator("training", mode="before")
+    @classmethod
+    def build_training(cls, value: Any) -> Any:
+        # Built by the class's own constructor (SFTConfig's is the one Unsloth patches,
+        # with its defaults for bf16, packing, ...). pydantic would build it from the
+        # dataclass fields, with other defaults, and ignore a misspelled key.
+        if not isinstance(value, dict):
+            return value
+        try:
+            return cls.training_class(**value)
+        except TypeError as error:  # an unknown key
+            name = cls.training_class.__name__
+            raise ValueError(f"not an argument of {name}: {error}") from error
+
+    @classmethod
+    def from_yaml(
+        cls, path: str | Path, overrides: list[str] | None = None
+    ) -> "BaseTrainConfig":
+        return cls.model_validate(compose_config(path, overrides))
+
+
 class LoraConfig(Section):
     r: int = Field(16, ge=1, description="LoRA rank.")
     lora_alpha_ratio: float = Field(
@@ -134,36 +196,11 @@ class EvaluationConfig(Section):
     )
 
 
-class DatasetConfig(BaseModel):
-    """`name` is a key of lm_toolkit.train.TRAIN_DATASETS; the other keys are the
-    parameters of that dataset class."""
-
-    model_config = ConfigDict(extra="allow")
-
-    name: str
-
-    @field_validator("name")
-    @classmethod
-    def known_dataset(cls, name: str) -> str:
-        from lm_toolkit.train import TRAIN_DATASETS
-
-        if name not in TRAIN_DATASETS:
-            raise ValueError(
-                f"unknown dataset {name!r}; one of {sorted(TRAIN_DATASETS)}"
-            )
-        return name
-
-    @property
-    def params(self) -> dict[str, Any]:
-        return dict(self.model_extra or {})
-
-
-class TrainConfig(Section):
+class CausalLMTrainConfig(BaseTrainConfig):
     model: str = Field(
         description="Hugging Face id or local path of the model. From `model_config` "
         "unless set here."
     )
-    dataset: DatasetConfig
     system_prompt: str | None = Field(
         None,
         description="The system message of a dataset that uses the model's (the "
@@ -188,8 +225,15 @@ class TrainConfig(Section):
     response_part: str | None = None
 
     lora: LoraConfig = Field(default_factory=LoraConfig)
+    training_class: ClassVar[type] = SFTConfig
     training: SFTConfig = Field(default_factory=SFTConfig)
     evaluation: EvaluationConfig = Field(default_factory=EvaluationConfig)
+
+    @classmethod
+    def datasets(cls) -> dict[str, type]:
+        from lm_toolkit.train import TRAIN_DATASETS
+
+        return TRAIN_DATASETS
 
     def dataset_parameters(self, dataset_class) -> dict[str, Any]:
         """The parameters of the dataset class: those of the `dataset` section, and the
@@ -204,21 +248,32 @@ class TrainConfig(Section):
                 parameters.setdefault("system_prompt", self.system_prompt)
         return parameters
 
-    @field_validator("training", mode="before")
-    @classmethod
-    def sft_config(cls, value: Any) -> Any:
-        # Built by SFTConfig's own constructor, which is the one Unsloth patches
-        # (its defaults for bf16, packing, ...). pydantic would build it from the
-        # dataclass fields, with other defaults, and ignore a misspelled key.
-        if not isinstance(value, dict):
-            return value
-        try:
-            return SFTConfig(**value)
-        except TypeError as error:  # an unknown key
-            raise ValueError(f"not an argument of trl.SFTConfig: {error}") from error
 
+class ClassificationTrainConfig(BaseTrainConfig):
+    """A sequence- or token-classification run (scripts/train/*_classification.py)."""
+
+    revision: str | None = Field(
+        None, description="Hub revision of the model and the tokenizer."
+    )
+    max_length: int = Field(
+        128, ge=3, description="Texts are cut after this many sub-tokens."
+    )
+    freeze_embeddings: bool = Field(
+        False, description="True: the embedding matrix stays as it is."
+    )
+
+
+class SequenceClassificationTrainConfig(ClassificationTrainConfig):
     @classmethod
-    def from_yaml(
-        cls, path: str | Path, overrides: list[str] | None = None
-    ) -> "TrainConfig":
-        return cls.model_validate(compose_config(path, overrides))
+    def datasets(cls) -> dict[str, type]:
+        from lm_toolkit.tasks.sequence_classification import TASKS
+
+        return TASKS
+
+
+class TokenClassificationTrainConfig(ClassificationTrainConfig):
+    @classmethod
+    def datasets(cls) -> dict[str, type]:
+        from lm_toolkit.tasks.token_classification import TASKS
+
+        return TASKS

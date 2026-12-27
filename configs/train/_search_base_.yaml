@@ -1,6 +1,6 @@
 # Shared Mobile Actions search setup.
 project: functiongemma-mobile-actions-search
-script: scripts/train/unsloth_lora_finetune.py
+script: scripts/train/causal_lm.py
 train_config: configs/train/functiongemma_mobile_actions.yaml
 objective: eval_loss
 direction: minimize
