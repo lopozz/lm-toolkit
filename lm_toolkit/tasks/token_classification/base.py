@@ -1,6 +1,8 @@
 """Shared, evaluation-only interface for Universal Dependencies POS tasks."""
 
+import json
 from collections.abc import Sequence
+from functools import cache
 from typing import ClassVar, Literal
 
 from datasets import Dataset, load_dataset
@@ -29,6 +31,25 @@ UPOS_LABELS = (
 )
 UD_PATH = "universal-dependencies/universal_dependencies"
 UD_REVISION = "cbd383da6c09e4d79342b531a3abf92ba8f1ca47"
+
+
+@cache
+def marks_spaces(tokenizer) -> bool:
+    """Whether the tokenizer is a byte-level BPE that marks the space before a word (the
+    `Ġ` of ModernBERT) and does not add it by itself to a word it gets alone."""
+    pre = json.dumps(json.loads(tokenizer.backend_tokenizer.to_str())["pre_tokenizer"])
+    return '"ByteLevel"' in pre and '"add_prefix_space": false' in pre
+
+
+def pretokenized(tokenizer, batch: Sequence[Sequence[str]]) -> list[list[str]]:
+    """The words of sentences, ready for `tokenizer(..., is_split_into_words=True)`.
+
+    A tokenizer that marks the space (see above) would take every word as the start of a
+    text, `president` + `e` instead of `Ġpresidente`: a word it was not trained on. So each
+    word gets its space back. Other tokenizers (WordPiece, SentencePiece) are not changed."""
+    if not marks_spaces(tokenizer):
+        return [list(words) for words in batch]
+    return [[f" {word}" for word in words] for words in batch]
 
 
 class TokenClassificationMetadata(TaskMetadata):

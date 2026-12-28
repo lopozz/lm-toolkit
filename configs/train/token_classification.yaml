@@ -15,7 +15,8 @@ freeze_embeddings: false   # true: the embedding matrix stays as it is
 # The arguments of transformers.TrainingArguments.
 training:
   num_train_epochs: 3
-  per_device_train_batch_size: 32
+  per_device_train_batch_size: 16   # 16 x 2 accumulation steps = the batch of 32 of the recipe: long sentences
+  gradient_accumulation_steps: 2    # do not fit in 8 GB at 32 with the 22-layer models (ModernBERT)
   per_device_eval_batch_size: 32
   learning_rate: 3.0e-5
   warmup_steps: 0.06   # below 1: a ratio of the steps

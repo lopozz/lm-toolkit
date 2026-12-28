@@ -6,6 +6,7 @@ from copy import copy
 from pathlib import Path
 
 from lm_toolkit.cache import ResultCache
+from lm_toolkit.tasks.token_classification.base import pretokenized
 
 
 def predict_words(model, tokenizer, dataset, batch_size, max_length, device):
@@ -15,7 +16,7 @@ def predict_words(model, tokenizer, dataset, batch_size, max_length, device):
     for start in range(0, len(dataset), batch_size):
         words = dataset[start : start + batch_size]["tokens"]
         encoded = tokenizer(
-            words,
+            pretokenized(tokenizer, words),
             is_split_into_words=True,
             truncation=True,
             max_length=max_length,

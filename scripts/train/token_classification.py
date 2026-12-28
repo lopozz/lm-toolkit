@@ -31,6 +31,7 @@ from transformers import (
     set_seed,
 )
 
+from lm_toolkit.tasks.token_classification.base import pretokenized
 from lm_toolkit.train.config import TokenClassificationTrainConfig, compose_config
 
 
@@ -72,7 +73,7 @@ def main():
 
     def encode(batch):
         encoded = tokenizer(
-            batch["tokens"],
+            pretokenized(tokenizer, batch["tokens"]),
             is_split_into_words=True,
             truncation=True,
             max_length=config.max_length,
